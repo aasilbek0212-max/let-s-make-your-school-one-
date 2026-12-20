@@ -1,0 +1,16 @@
+# Sends the 18:00 (Tashkent) "today's questions are waiting" message to players who haven't played yet.
+# Put this file in your NEW bilim-jangi repository at .github/workflows/daily-reminder.yml
+# and add two repository secrets: LEAGUE_URL (your Render address) and LEAGUE_KEY (the same value as ADMIN_KEY on Render).
+name: daily-reminder
+on:
+  schedule:
+    - cron: '0 13 * * *'   # 13:00 UTC = 18:00 in Tashkent
+  workflow_dispatch:
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake the server
+        run: curl -s -m 90 "${{ secrets.LEAGUE_URL }}/health" || true
+      - name: Send reminders
+        run: curl -s -m 60 "${{ secrets.LEAGUE_URL }}/cron?job=remind&key=${{ secrets.LEAGUE_KEY }}"

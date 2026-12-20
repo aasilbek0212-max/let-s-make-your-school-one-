@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>__APP_NAME_UZ__</title>
+<link rel="icon" href="/icon.svg">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/texts.js"></script>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--brand:#1e3a8a;--brand2:#4338ca;--gold:#f59e0b;--ok:#16a34a;--bad:#dc2626;--soft:#eef2ff}
+.dark{--bg:#0b1020;--card:#151b2e;--ink:#e5e7eb;--muted:#94a3b8;--line:#25304a;--soft:#1c2442}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,Arial,sans-serif}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.wrap{max-width:560px;margin:0 auto;padding:12px 14px 90px}
+.hero{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;border-radius:22px;padding:16px;position:relative;overflow:hidden}
+.hero h1{font-size:19px;margin:0 0 4px;line-height:1.25}
+.hero .sub{opacity:.85;font-size:13px}
+.hero .trophy{position:absolute;right:-6px;top:-8px;font-size:72px;opacity:.18}
+.chips{display:flex;gap:8px;margin-top:12px}
+.chip{flex:1;background:rgba(255,255,255,.14);border-radius:14px;padding:8px;text-align:center}
+.chip b{display:block;font-size:20px}
+.chip small{font-size:12px;font-weight:500;opacity:.75}
+.chip span{font-size:11px;opacity:.85}
+.card{background:var(--card);border-radius:18px;padding:14px;margin-top:12px;border:1px solid var(--line)}
+.card h2{font-size:16px;margin:0 0 8px}
+.muted{color:var(--muted);font-size:13px}
+.big{display:block;width:100%;padding:14px;border-radius:14px;background:var(--brand);color:#fff;font-weight:700;font-size:16px;text-align:center;margin-top:10px}
+.big.gold{background:var(--gold);color:#1f1300}
+.big.ghost{background:var(--soft);color:var(--brand)}
+.dark .big.ghost{color:#c7d2fe}
+.row{display:flex;align-items:center;gap:10px}
+.stat{flex:1;background:var(--soft);border-radius:14px;padding:10px;text-align:center}
+.stat b{display:block;font-size:20px}
+.list button.item,.item{display:flex;width:100%;text-align:left;align-items:center;gap:10px;padding:12px 10px;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item .nm{flex:1}
+.item .sm{font-size:12px;color:var(--muted)}
+.item.me{background:var(--soft);border-radius:12px}
+.rk{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--soft);font-weight:700;font-size:13px;flex:none}
+.rk.g1{background:#fde68a;color:#7c4a03}.rk.g2{background:#e5e7eb;color:#374151}.rk.g3{background:#fed7aa;color:#7c2d12}
+.score{font-weight:700;text-align:right}
+.seg{display:flex;background:var(--soft);border-radius:12px;padding:3px;margin-top:8px}
+.seg button{flex:1;padding:8px 4px;border-radius:10px;font-weight:600;font-size:13px;color:var(--muted)}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+input,select{width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;margin-top:8px}
+.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+.tabs button{flex:1;padding:6px;font-size:12px;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
+.tabs button i{font-style:normal;font-size:20px}
+.tabs button.on{color:var(--brand);font-weight:700}
+.dark .tabs button.on{color:#a5b4fc}
+.quiz{position:fixed;inset:0;background:var(--bg);z-index:20;display:flex;flex-direction:column}
+.quiz .top{padding:14px 16px 6px}
+.bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--gold),#ef4444);width:100%;transition:width .25s linear}
+.qtext{font-size:21px;font-weight:700;padding:18px 16px;min-height:120px;display:flex;align-items:center}
+.opts{padding:0 16px;display:grid;gap:10px}
+.opt{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:16px;font-size:18px;font-weight:600;text-align:left}
+.opt.ok{border-color:var(--ok);background:#dcfce7;color:#14532d}
+.opt.no{border-color:var(--bad);background:#fee2e2;color:#7f1d1d}
+.fb{text-align:center;font-weight:700;height:28px;margin-top:10px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:30;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--card);width:100%;max-width:560px;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+.center{text-align:center}
+.pill{display:inline-block;padding:3px 9px;border-radius:999px;background:var(--soft);font-size:12px;margin:2px}
+.derby{display:flex;align-items:center;gap:8px;margin-top:8px}
+.derby .side{flex:1;background:var(--soft);border-radius:14px;padding:10px;text-align:center;font-size:13px}
+.derby .side b{display:block;font-size:18px}
+.vs{font-weight:800;color:var(--gold)}
+canvas{width:100%;border-radius:16px;margin-top:10px;display:block}
+.banner{background:#fef3c7;color:#78350f;border-radius:14px;padding:12px;margin-top:12px}
+.hidden{display:none!important}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 14px;border-radius:12px;z-index:50;font-size:14px}
+.result{font-size:44px;font-weight:800;text-align:center;margin:8px 0 0}
+.gridg{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.gridg.u{grid-template-columns:1fr 1fr}
+.gbtn{background:var(--soft);border-radius:12px;padding:10px 6px;font-weight:600;font-size:13px}
+.gbtn.on{background:var(--brand);color:#fff}
+</style>
+</head>
+<body>
+<div id="app" class="wrap"><p class="center muted" style="margin-top:40vh">…</p></div>
+<script>
+'use strict';
+const tg = window.Telegram && Telegram.WebApp;
+const qs = new URLSearchParams(location.search);
+let TX = SLTexts.make();
+let LANG = 'uz', ME = null, DIR = null, CUSTOM = [], VIEW = 'play';
+const S = { kind: 's', r: null, d: null, q: '', rankPeriod: 'week', rankKind: 's', rankScope: 'd' };
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const t = (k, v) => TX.t(LANG, k, Object.assign(TX.mates(LANG, ME && ME.school ? ME.school.kind : 's'), v));
+const groupName = (g, c) => TX.group(LANG, g, c);
+const regionName = (r) => TX.region(LANG, r);
+const fmt = (n) => String(Math.round(n * 10) / 10).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+if (tg) { try { tg.ready(); tg.expand(); if (tg.colorScheme === 'dark') document.documentElement.classList.add('dark'); tg.setHeaderColor && tg.setHeaderColor('#1e3a8a'); } catch (e) {} }
+
+async function api(path, body) {
+  const h = { 'Content-Type': 'application/json' };
+  if (tg && tg.initData) h['X-Init-Data'] = tg.initData;
+  if (qs.get('dev')) { h['X-Dev-User'] = qs.get('dev'); h['X-Dev-Name'] = qs.get('name') || 'Tester'; h['X-Dev-Lang'] = qs.get('lang') || 'uz'; }
+  const r = await fetch(path, { method: 'POST', headers: h, body: typeof body === 'string' ? body : JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || 'error'); e.status = r.status; throw e; }
+  return j;
+}
+function toast(msg) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg; document.body.appendChild(d); setTimeout(() => d.remove(), 2200); }
+function haptic(type) { try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred(type); } catch (e) {} }
+
+async function loadDir() {
+  if (DIR) return DIR;
+  const [d, c] = await Promise.all([fetch('/schools.json').then((r) => r.json()), fetch('/api/custom').then((r) => r.json()).catch(() => ({ list: [] }))]);
+  DIR = d; CUSTOM = c.list || []; DIR.list = DIR.list.concat(CUSTOM);
+  return DIR;
+}
+
+async function boot() {
+  try { ME = await api('/api/me'); }
+  catch (e) { $('#app').innerHTML = '<div class="card center" style="margin-top:30vh">' + esc(e.status === 401 ? t('openInTelegram') : t('error')) + '</div>'; return; }
+  LANG = ME.user.lang; TX = SLTexts.make(ME.appName); document.title = ME.appName[LANG];
+  const sug = qs.get('s') || (tg && tg.initDataUnsafe && (tg.initDataUnsafe.start_param || '').replace(/^s_/, ''));
+  if (!ME.school) { await loadDir(); if (sug && !ME.suggested) { const f = DIR.list.find((x) => x[0] === sug); if (f) ME.suggested = describe(f); } renderPick(); }
+  else renderHome();
+}
+function describe(x) { const d = DIR.districts[x[2]] || [0, '']; return { id: x[0], name: x[1], d: x[2], kind: x[3], district: d[1], region: DIR.regions[d[0]], r: d[0] }; }
+
+// ---------------- picker ----------------
+function renderPick() {
+  const kindSeg = `<div class="seg"><button data-k="s" class="${S.kind === 's' ? 'on' : ''}">🏫 ${t('pickSchool')}</button><button data-k="u" class="${S.kind === 'u' ? 'on' : ''}">🎓 ${t('pickUni')}</button></div>`;
+  let body = '';
+  if (ME.request && ME.request.status === 'pending') body += `<div class="banner">${esc(t('requestPending', { name: ME.request.name }))}</div>`;
+  if (ME.suggested) body += `<div class="card"><div class="muted">${esc(t('yourSchool'))}?</div><h2>${esc(ME.suggested.name)}</h2><div class="muted">${esc(ME.suggested.district)}, ${esc(regionName(ME.suggested.region))}</div><button class="big gold" data-join="${esc(ME.suggested.id)}">${t('join')}</button></div>`;
+  body += `<div class="card"><h2>${t('pickTitle')}</h2>${kindSeg}<input id="q" placeholder="${esc(S.r == null ? t('searchAll') : t('search'))}" value="${esc(S.q)}" autocomplete="off"><div id="pl" class="list"></div></div>`;
+  body += `<button class="big ghost" id="nf">${t('notFound')}</button><p class="muted center">${t('safety')}</p>`;
+  $('#app').innerHTML = `<div class="hero"><div class="trophy">🏆</div><h1>${esc(ME.appName[LANG])}</h1><div class="sub">${esc(t('tagline'))}</div></div>` + body + langSwitch();
+  document.querySelectorAll('.seg [data-k]').forEach((b) => b.onclick = () => { S.kind = b.dataset.k; S.r = null; S.d = null; S.q = ''; renderPick(); });
+  $('#q').oninput = (e) => { S.q = e.target.value; drawPickList(); };
+  $('#nf').onclick = requestForm;
+  bindJoin(); bindLang(); drawPickList();
+}
+function drawPickList() {
+  const box = $('#pl'); const q = S.q.trim().toLowerCase(); let html = '';
+  const crumbs = [];
+  if (S.r != null) crumbs.push(`<button class="pill" data-back="r">← ${esc(regionName(DIR.regions[S.r]))}</button>`);
+  if (S.d != null) crumbs.push(`<span class="pill">${esc(DIR.districts[S.d][1])}</span>`);
+  if (crumbs.length) html += `<div style="margin-top:8px">${crumbs.join(' ')}</div>`;
+  if (q.length >= 2 || S.d != null) {
+    const words = q.split(/\s+/).filter(Boolean);
+    const num = /^\d+$/.test(q) ? q : null;
+    let items = DIR.list.filter((x) => x[3] === S.kind && (S.d == null || x[2] === S.d) && (S.r == null || DIR.districts[x[2]][0] === S.r));
+    if (words.length) items = items.filter((x) => { const n = x[1].toLowerCase(); return num ? (n.startsWith(num + '-') || n.includes(' ' + num + '-') || n.startsWith(num + ' ')) : words.every((w) => n.includes(w) || (DIR.districts[x[2]][1].toLowerCase().includes(w))); });
+    const lead = (n) => { const m = /^(\d+)/.exec(n); return m ? Number(m[1]) : 1e9; };
+    items = items.slice().sort((a, b) => lead(a[1]) - lead(b[1]) || a[1].localeCompare(b[1])).slice(0, 120);
+    html += items.length ? items.map((x) => { const d = DIR.districts[x[2]]; return `<button class="item" data-join="${esc(x[0])}"><span class="nm">${esc(x[1])}<div class="sm">${esc(d[1])}, ${esc(regionName(DIR.regions[d[0]]))}</div></span>›</button>`; }).join('') : `<p class="muted">${t('nothingFound')}</p>`;
+  } else if (S.r == null) {
+    html += `<div class="muted" style="margin-top:10px">${t('region')}</div>` + DIR.regions.map((r, i) => `<button class="item" data-r="${i}"><span class="nm">${esc(regionName(r))}</span>›</button>`).join('');
+  } else {
+    const ds = DIR.districts.map((d, i) => [d, i]).filter(([d, i]) => d[0] === S.r && DIR.list.some((x) => x[2] === i && x[3] === S.kind));
+    html += `<div class="muted" style="margin-top:10px">${S.kind === 'u' ? t('city') : t('district')}</div>` + ds.map(([d, i]) => `<button class="item" data-d="${i}"><span class="nm">${esc(d[1])}</span>›</button>`).join('');
+  }
+  box.innerHTML = html;
+  box.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { S.r = Number(b.dataset.r); S.d = null; renderPick(); });
+  box.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => { S.d = Number(b.dataset.d); drawPickList(); });
+  box.querySelectorAll('[data-back]').forEach((b) => b.onclick = () => { if (S.d != null) S.d = null; else S.r = null; renderPick(); });
+  bindJoin();
+}
+function bindJoin() {
+  document.querySelectorAll('[data-join]').forEach((b) => b.onclick = () => {
+    const x = DIR ? DIR.list.find((y) => y[0] === b.dataset.join) : null; const s = x ? describe(x) : ME.suggested;
+    sheet(`<h2>${esc(s.name)}</h2><p class="muted">${esc(s.district)}, ${esc(regionName(s.region))}</p><p>${esc(t('confirmJoin', { school: s.name }))}</p><button class="big" id="cj">${t('join')}</button><button class="big ghost" id="cx">${t('cancel')}</button>`);
+    $('#cx').onclick = closeSheet;
+    $('#cj').onclick = async () => { try { ME = await api('/api/join', { school: s.id }); closeSheet(); haptic('success'); renderHome(); if (!ME.user.group) groupSheet(); } catch (e) { toast(e.status === 409 ? t('changeUsed') : t('error')); } };
+  });
+}
+function requestForm() {
+  const regs = DIR.regions.map((r, i) => `<option value="${i}" ${S.r === i ? 'selected' : ''}>${esc(regionName(r))}</option>`).join('');
+  sheet(`<h2>${t('requestTitle')}</h2><div class="seg"><button data-rk="s" class="${S.kind === 's' ? 'on' : ''}">${t('pickSchool')}</button><button data-rk="u" class="${S.kind === 'u' ? 'on' : ''}">${t('pickUni')}</button></div>
+    <select id="rr">${regs}</select><select id="rd"></select><input id="rn" maxlength="140" placeholder="${esc(t('requestName'))}"><button class="big" id="rs">${t('requestSend')}</button><button class="big ghost" id="rc">${t('cancel')}</button>`);
+  let kind = S.kind;
+  const fillD = () => { const r = Number($('#rr').value); $('#rd').innerHTML = DIR.districts.map((d, i) => [d, i]).filter(([d]) => d[0] === r).map(([d, i]) => `<option value="${i}">${esc(d[1])}</option>`).join(''); };
+  $('#rr').onchange = fillD; fillD();
+  document.querySelectorAll('[data-rk]').forEach((b) => b.onclick = () => { kind = b.dataset.rk; document.querySelectorAll('[data-rk]').forEach((x) => x.classList.toggle('on', x === b)); });
+  $('#rc').onclick = closeSheet;
+  $('#rs').onclick = async () => {
+    const name = $('#rn').value.trim(); if (name.length < 4) { $('#rn').focus(); return; }
+    try { const r = await api('/api/request', { name, kind, d: Number($('#rd').value) }); ME.request = r.request; closeSheet(); toast(t('requestSent')); renderPick(); }
+    catch (e) { toast(e.status === 429 ? t('requestPending', { name: (ME.request && ME.request.name) || '' }) : t('error')); }
+  };
+}
+function sheet(html) { closeSheet(); const m = document.createElement('div'); m.className = 'modal'; m.id = 'modal'; m.innerHTML = `<div class="sheet">${html}</div>`; m.onclick = (e) => { if (e.target === m) closeSheet(); }; document.body.appendChild(m); }
+function closeSheet() { const m = $('#modal'); if (m) m.remove(); }
+
+// ---------------- class or faculty ----------------
+function groupSheet() {
+  const k = ME.school.kind === 'u' ? 'u' : 's';
+  const groups = k === 'u' ? ['it', 'econ', 'med', 'ped', 'law', 'eng', 'lang', 'soc', 'nat', 'agro', 'art', 'other', 'teach'] : ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8', 'g9', 'g10', 'g11', 'teach'];
+  let sel = ME.user.group, course = ME.user.course || 1;
+  const draw = () => {
+    sheet(`<h2>${t('groupTitle_' + k)}</h2><p class="muted">${esc(t('groupWhy_' + k))}</p>
+      <div class="gridg ${k}">${groups.map((g) => `<button class="gbtn ${g === sel ? 'on' : ''}" data-g="${g}">${esc(groupName(g))}</button>`).join('')}</div>
+      ${k === 'u' && sel && sel !== 'teach' ? `<div class="muted" style="margin-top:10px">${t('course')}</div><div class="seg">${[1, 2, 3, 4, 5, 6].map((c) => `<button data-c="${c}" class="${c === course ? 'on' : ''}">${c}</button>`).join('')}</div>` : ''}
+      <button class="big" id="gs" ${sel ? '' : 'disabled style="opacity:.5"'}>${t('save')}</button><button class="big ghost" id="gx">${t('cancel')}</button>`);
+    document.querySelectorAll('[data-g]').forEach((b) => b.onclick = () => { sel = b.dataset.g; draw(); });
+    document.querySelectorAll('.sheet [data-c]').forEach((b) => b.onclick = () => { course = Number(b.dataset.c); draw(); });
+    $('#gx').onclick = closeSheet;
+    $('#gs').onclick = async () => { if (!sel) return; try { ME = await api('/api/group', { group: sel, course }); closeSheet(); renderHome(); } catch (e) { toast(t('error')); } };
+  };
+  draw();
+}
+
+// ---------------- home ----------------
+function rankChip(x, label) { return `<div class="chip"><b>${x && x.rank ? x.rank : '—'}<small>${x && x.total ? ' / ' + x.total : ''}</small></b><span>${label}</span></div>`; }
+function renderHome() {
+  const s = ME.school; const w = ME.week || {};
+  const hero = `<div class="hero"><div class="trophy">🏆</div><div class="sub">${esc(s.kind === 'u' ? t('kindUni') : t('kindSchool'))} · ${esc(s.district)}${ME.user.group ? ' · ' + esc(groupName(ME.user.group, ME.user.course)) : ''}</div><h1>${esc(s.name)}</h1>
+    <div class="chips">${rankChip(w.district, t('inDistrict'))}${rankChip(w.region, t('inRegion'))}${rankChip(w.country, t('inCountry'))}</div></div>`;
+  const tabs = `<nav class="tabs"><button data-v="play" class="${VIEW === 'play' ? 'on' : ''}"><i>🎯</i>${t('tabPlay')}</button><button data-v="rank" class="${VIEW === 'rank' ? 'on' : ''}"><i>🏆</i>${t('tabRank')}</button><button data-v="team" class="${VIEW === 'team' ? 'on' : ''}"><i>👥</i>${t('tabTeam')}</button></nav>`;
+  $('#app').innerHTML = hero + '<div id="view"></div>' + tabs;
+  document.querySelectorAll('.tabs [data-v]').forEach((b) => b.onclick = () => { VIEW = b.dataset.v; renderHome(); });
+  if (VIEW === 'play') viewPlay(); else if (VIEW === 'rank') viewRank(); else viewTeam();
+}
+function viewPlay() {
+  const p = ME.play || { status: 'new' };
+  let today;
+  if (p.status === 'done') today = `<div class="card center"><h2>${t('today')}</h2><div class="result">${p.score}</div><div class="muted">${esc(t('todayScore'))} · ${p.correct}/${p.total}</div><p>${esc(t('playedToday'))}</p><button class="big gold" id="inv">${t('invite')}</button></div>`;
+  else today = `<div class="card center"><h2>${t('today')}</h2><p class="muted">${esc(t('rules'))}${ME.school.kind === 'u' ? '<br>' + esc(t('rulesU')) : ''}</p><button class="big gold" id="go">${p.status === 'playing' ? t('next') + ' ▶' : t('playNow')}</button></div>`;
+  const me = ME.me || {};
+  const askGroup = ME.user.group ? '' : `<div class="banner">${esc(t('groupWhy_' + (ME.school.kind === 'u' ? 'u' : 's')))} <button class="big" id="pg">${t('groupTitle_' + (ME.school.kind === 'u' ? 'u' : 's'))}</button></div>`;
+  $('#view').innerHTML = askGroup + today + `<div class="card row"><div class="stat"><b>🔥 ${ME.user.streak || 0}</b><span class="muted">${t('streak')}</span></div><div class="stat"><b>${fmt(me.points || 0)}</b><span class="muted">${t('yourTotal')}</span></div><div class="stat"><b>${me.rank || '—'}</b><span class="muted">${esc(t('you'))} / ${me.total || 0}</span></div></div>`
+    + `<div class="card"><p class="muted" style="margin:0">${esc(t('inviteHint'))}</p>${p.status !== 'done' ? `<button class="big ghost" id="inv">${t('invite')}</button>` : ''}</div>`;
+  const go = $('#go'); if (go) go.onclick = startQuiz;
+  const pg = $('#pg'); if (pg) pg.onclick = groupSheet;
+  $('#inv').onclick = invite;
+}
+
+// ---------------- quiz ----------------
+let QZ = null;
+async function startQuiz() {
+  let st; try { st = await api('/api/play/start'); } catch (e) { toast(t('error')); return; }
+  if (st.status === 'done') { ME = await api('/api/me'); renderHome(); return; }
+  const el = document.createElement('div'); el.className = 'quiz'; el.id = 'quiz'; document.body.appendChild(el);
+  QZ = { i: st.i, total: st.total, deadline: Date.now() + (st.deadline - Date.now()), q: st.question, score: st.score, busy: false };
+  QZ.timer = setInterval(tick, 250); drawQ();
+}
+function tick() {
+  if (!QZ) return; const left = Math.max(0, QZ.deadline - Date.now());
+  const bar = $('#qbar'); if (bar) bar.style.width = (left / 1200) + '%';
+  const tl = $('#qtl'); if (tl) tl.textContent = t('timeLeft', { s: Math.ceil(left / 1000) });
+  if (left <= 0 && !QZ.busy) { QZ.busy = true; api('/api/play/answer', { i: QZ.i, c: -1 }).then(endQuiz).catch(() => endQuiz({ done: true, score: QZ.score })); }
+}
+function drawQ() {
+  const q = QZ.q;
+  $('#quiz').innerHTML = `<div class="top"><div class="row"><b style="flex:1">${esc(t('question', { n: QZ.i + 1, total: QZ.total }))}</b><span id="qtl" class="muted"></span></div><div class="bar"><i id="qbar"></i></div></div>
+    <div class="qtext">${esc(q.q[LANG] || q.q.uz)}</div><div class="opts">${q.choices.map((c, k) => `<button class="opt" data-c="${k}">${esc(c[LANG] || c.uz)}</button>`).join('')}</div><div class="fb" id="fb"></div>`;
+  tick();
+  document.querySelectorAll('.opt').forEach((b) => b.onclick = async () => {
+    if (QZ.busy) return; QZ.busy = true; const c = Number(b.dataset.c);
+    let r; try { r = await api('/api/play/answer', { i: QZ.i, c }); } catch (e) { QZ.busy = false; toast(t('error')); return; }
+    if (r.answer != null) { document.querySelectorAll('.opt')[r.answer].classList.add('ok'); if (!r.right) b.classList.add('no'); }
+    $('#fb').textContent = r.tooFast ? t('tooFast') : r.right ? t('correct', { p: r.points }) : r.timeUp ? t('timeUp') : t('wrong');
+    $('#fb').style.color = r.right && !r.tooFast ? 'var(--ok)' : 'var(--bad)'; haptic(r.right ? 'success' : 'error');
+    QZ.score = r.score;
+    setTimeout(() => { if (r.done) endQuiz(r); else { QZ.i = r.next.i; QZ.q = r.next.question; QZ.busy = false; drawQ(); } }, 650);
+  });
+}
+async function endQuiz(r) {
+  clearInterval(QZ.timer); const s = ME.school;
+  $('#quiz').innerHTML = `<div class="wrap center" style="padding-top:18vh"><div style="font-size:64px">🏆</div><h2>${t('finished')}</h2><div class="result">${r.score || 0}</div><p>${esc(t('yourScore', { score: r.score || 0 }))}</p><p class="muted">${esc(t('addedTo', { school: s.name }))}</p><button class="big gold" id="qinv">${t('invite')}</button><button class="big ghost" id="qok">OK</button></div>`;
+  $('#qinv').onclick = invite;
+  $('#qok').onclick = async () => { $('#quiz').remove(); QZ = null; ME = await api('/api/me'); renderHome(); };
+}
+
+// ---------------- rankings ----------------
+async function viewRank() {
+  const s = ME.school; await loadDir();
+  if (S.rankKind !== s.kind && !S.kindTouched) S.rankKind = s.kind;
+  const scopeIdx = S.rankScope === 'd' ? s.d : S.rankScope === 'r' ? s.r : 0;
+  $('#view').innerHTML = `<div class="card"><div class="seg" id="sp"><button data-p="week" class="${S.rankPeriod === 'week' ? 'on' : ''}">${t('week')}</button><button data-p="season" class="${S.rankPeriod === 'season' ? 'on' : ''}">${t('season')}</button></div>
+    <div class="seg" id="sk"><button data-k="s" class="${S.rankKind === 's' ? 'on' : ''}">${t('schools')}</button><button data-k="u" class="${S.rankKind === 'u' ? 'on' : ''}">${t('unis')}</button></div>
+    <div class="seg" id="ss"><button data-s="d" class="${S.rankScope === 'd' ? 'on' : ''}">${t('inDistrict')}</button><button data-s="r" class="${S.rankScope === 'r' ? 'on' : ''}">${t('inRegion')}</button><button data-s="all" class="${S.rankScope === 'all' ? 'on' : ''}">${t('inCountry')}</button>${myField() ? `<button data-s="f" class="${S.rankScope === 'f' ? 'on' : ''}">${t('byField')}</button>` : ''}</div>${S.rankScope === 'f' && myField() ? `<p class="muted">${esc(t('fieldRankHint', { field: groupName(myField()) }))}</p>` : ''}
+    <div id="rl" class="list"><p class="muted">${t('loading')}</p></div></div><p class="muted">${esc(t('howRating'))}</p>`;
+  document.querySelectorAll('#sp [data-p]').forEach((b) => b.onclick = () => { S.rankPeriod = b.dataset.p; viewRank(); });
+  document.querySelectorAll('#sk [data-k]').forEach((b) => b.onclick = () => { S.rankKind = b.dataset.k; S.kindTouched = true; viewRank(); });
+  document.querySelectorAll('#ss [data-s]').forEach((b) => b.onclick = () => { S.rankScope = b.dataset.s; viewRank(); });
+  const scopeOk = S.rankKind === s.kind || S.rankScope !== 'd';
+  const res = S.rankScope === 'f' && myField() ? await api('/api/fieldrank', { period: S.rankPeriod, field: myField() }).catch(() => null)
+    : await api('/api/rank', { period: S.rankPeriod, kind: S.rankKind, scope: scopeOk ? (S.rankScope === 'f' ? 'all' : S.rankScope) : 'r', idx: scopeOk ? scopeIdx : s.r }).catch(() => null);
+  const box = $('#rl'); if (!box) return;
+  if (!res || !res.rows.length) { box.innerHTML = `<p class="muted">${t('noRankYet')}</p>`; return; }
+  box.innerHTML = res.rows.map((r) => `<div class="item ${r.id === s.id ? 'me' : ''}"><div class="rk ${r.rank <= 3 ? 'g' + r.rank : ''}">${r.rank}</div><div class="nm">${esc(r.name)}<div class="sm">${esc(r.district)} · ${r.players} ${t('players')}</div></div><div class="score">${fmt(r.rating)}</div></div>`).join('');
+}
+
+function myField() { const g = ME.user.group; return ME.school && ME.school.kind === 'u' && g && g !== 'teach' && g !== 'other' ? g : null; }
+
+// ---------------- team ----------------
+async function viewTeam() {
+  const s = ME.school;
+  $('#view').innerHTML = `<div class="card" id="derby"><h2>⚔️ ${t('derby')}</h2><p class="muted">${t('loading')}</p></div><div class="card"><h2>${t('shareCard')}</h2><canvas id="cv" width="1080" height="1080"></canvas><button class="big gold" id="inv">${t('invite')}</button><button class="big ghost" id="sv">${t('saveImage')}</button></div>
+    <div class="card"><h2>${t('groups_' + (s.kind === 'u' ? 'u' : 's'))}</h2><div id="grp" class="list"></div><div class="row" style="margin-top:8px"><span class="muted" style="flex:1">${t('myGroup')}: <b>${esc(groupName(ME.user.group, ME.user.course) || '—')}</b></span><button class="pill" id="cg">${t('changeGroup')}</button></div></div>
+    <div class="card"><h2>${t('teamMembers')}</h2><div id="mem" class="list"></div></div>
+    <div class="card"><p class="muted" style="margin-top:0">${esc(t('howRating'))}</p><p class="muted">${esc(t('safety'))}</p>${ME.user.changes < 1 ? `<button class="big ghost" id="chg">${t('changeSchool')}</button>` : `<p class="muted">${esc(t('changeUsed'))}</p>`}</div>` + langSwitch();
+  bindLang(); $('#inv').onclick = invite; $('#sv').onclick = saveCard; $('#cg').onclick = groupSheet;
+  const chg = $('#chg'); if (chg) chg.onclick = async () => { await loadDir(); ME.school = null; ME.suggested = null; S.r = null; S.d = null; renderPick(); };
+  let tm; try { tm = await api('/api/team'); } catch (e) { return; }
+  const dv = tm.derby; let dh = '';
+  if (dv && dv.rival) {
+    dh = `<div class="derby"><div class="side"><b>${fmt(dv.mine)}</b>${esc(s.name)}</div><div class="vs">VS</div><div class="side"><b>${fmt(dv.rival.rating)}</b>${esc(dv.rival.name)}</div></div>
+      <p>${esc(dv.first ? t('derbyTop', { b: dv.rival.name }) : dv.diff >= 0 ? t('derbyAhead', { d: fmt(dv.diff) }) : t('derbyBehind', { d: fmt(-dv.diff) }))}</p><p class="muted">${esc(t('derbyLeft', { n: dv.daysLeft }))}</p>`;
+  } else dh = `<p class="muted">${esc(t('inviteHint'))}</p>`;
+  $('#derby').innerHTML = `<h2>⚔️ ${t('derby')}</h2>` + dh;
+  $('#grp').innerHTML = tm.groups && tm.groups.length ? tm.groups.map((g) => `<div class="item ${g.group === ME.user.group ? 'me' : ''}"><div class="rk ${g.rank <= 3 ? 'g' + g.rank : ''}">${g.rank}</div><div class="nm">${esc(groupName(g.group))}<div class="sm">${g.players} ${t('players')}</div></div><div class="score">${fmt(g.rating)}</div></div>`).join('') : `<p class="muted">${t('noRankYet')}</p>`;
+  $('#mem').innerHTML = tm.members.length ? tm.members.map((m) => `<div class="item ${m.id === ME.user.id ? 'me' : ''}"><div class="rk ${m.rank <= 3 ? 'g' + m.rank : ''}">${m.rank}</div><div class="nm">${esc(m.name)}${m.group ? `<div class="sm">${esc(groupName(m.group, m.course))}</div>` : ''}</div><div class="score">${fmt(m.points)}</div></div>`).join('') : `<p class="muted">${t('noRankYet')}</p>`;
+  ME.week = tm.week; drawCard(tm.week);
+}
+function drawCard(w) {
+  const c = $('#cv'); if (!c) return; const x = c.getContext('2d'); const s = ME.school;
+  const g = x.createLinearGradient(0, 0, 1080, 1080); g.addColorStop(0, '#1e3a8a'); g.addColorStop(1, '#4338ca'); x.fillStyle = g; x.fillRect(0, 0, 1080, 1080);
+  x.fillStyle = 'rgba(255,255,255,.08)'; for (let i = 0; i < 12; i++) { x.beginPath(); x.arc(980 - i * 40, 120 + i * 20, 160 - i * 10, 0, 7); x.fill(); }
+  x.fillStyle = '#fbbf24'; x.font = 'bold 44px Arial'; x.fillText(ME.appName[LANG], 70, 120);
+  x.fillStyle = '#fff'; x.font = '36px Arial'; x.fillText(t('cardTitle'), 70, 180);
+  x.font = 'bold 60px Arial'; wrap(x, s.name, 70, 300, 940, 72, 3);
+  const best = w && w.district && w.district.rank ? w.district : null;
+  x.fillStyle = '#fbbf24'; x.font = 'bold 230px Arial'; x.fillText(best ? '#' + best.rank : '—', 70, 720);
+  x.fillStyle = '#fff'; x.font = '40px Arial'; x.fillText(s.district, 70, 790);
+  if (best && best.total > best.rank) x.fillText(t('cardBeat', { n: best.total - best.rank }), 70, 850);
+  if (w && w.country && w.country.rank) { x.font = 'bold 40px Arial'; x.fillText(t('inCountry') + ': #' + w.country.rank, 70, 920); }
+  x.fillStyle = 'rgba(255,255,255,.75)'; x.font = '34px Arial'; x.fillText(ME.bot ? '@' + ME.bot : '', 70, 1010);
+}
+function wrap(x, text, X, Y, maxW, lh, maxLines) {
+  const words = String(text).split(' '); let line = '', n = 0;
+  for (const w of words) { const test = line ? line + ' ' + w : w; if (x.measureText(test).width > maxW && line) { x.fillText(line, X, Y); Y += lh; line = w; if (++n >= maxLines - 1) break; } else line = test; }
+  if (line) x.fillText(line, X, Y);
+}
+async function saveCard() {
+  const c = $('#cv'); if (!c) return;
+  try {
+    const { url } = await api('/api/card', c.toDataURL('image/png'));
+    if (tg && tg.downloadFile) tg.downloadFile({ url, file_name: 'natija.png' }); else window.open(url, '_blank');
+  } catch (e) { toast(t('error')); }
+}
+function invite() {
+  if (tg && tg.switchInlineQuery) { try { tg.switchInlineQuery('', ['users', 'groups', 'channels']); return; } catch (e) { /* inline mode off: fall back to a share link */ } }
+  const s = ME.school; const w = ME.week || {};
+  const link = ME.bot ? `https://t.me/${ME.bot}?start=s_${s.id}` : location.origin;
+  const place = w.district && w.district.rank ? t('inlinePlace', { rank: w.district.rank, area: s.district }) : t('inlineNoRank');
+  const url = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(t('shareText', { school: s.name, place }));
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url, '_blank');
+}
+function langSwitch() { return `<div class="seg" style="margin-top:14px"><button data-l="uz" class="${LANG === 'uz' ? 'on' : ''}">O'zbekcha</button><button data-l="ru" class="${LANG === 'ru' ? 'on' : ''}">Русский</button></div>`; }
+function bindLang() { document.querySelectorAll('[data-l]').forEach((b) => b.onclick = async () => { LANG = b.dataset.l; ME.user.lang = LANG; api('/api/lang', { lang: LANG }).catch(() => {}); if (ME.school) renderHome(); else renderPick(); }); }
+
+boot();
+</script>
+</body>
+</html>

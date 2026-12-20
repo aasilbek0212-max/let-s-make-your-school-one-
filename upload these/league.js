@@ -1,0 +1,318 @@
+/* Game rules: players, schools, the daily challenge, scores and rankings. */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { makeSet, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC } = require('./challenges');
+
+const MIN_ANSWER_MS = 800;      // answers faster than this don't count (bots and copying)
+const RATING_K = 10;            // rating = points / (players + 10)
+const GROUP_K = 3;              // classes and faculties inside a school: points / (players + 3)
+// groups a player can pick: classes for schools, fields of study for universities, teachers for both
+const SCHOOL_GROUPS = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8', 'g9', 'g10', 'g11', 'teach'];
+const UNI_GROUPS = ['it', 'econ', 'med', 'ped', 'law', 'eng', 'lang', 'soc', 'nat', 'agro', 'art', 'other', 'teach'];
+const WEEK_TTL = 60 * 86400;    // keep weekly data for 60 days
+const TZ_OFFSET_MIN = 5 * 60;   // Tashkent is UTC+5 all year
+
+// ---------- dates (Tashkent time) ----------
+function tashkent(ts) { return new Date((ts == null ? Date.now() : ts) + TZ_OFFSET_MIN * 60000); }
+function dayOf(ts) { return tashkent(ts).toISOString().slice(0, 10); }
+function weekOf(ts) { // week starts on Monday; id is that Monday's date
+  const d = tashkent(ts); const wd = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - wd);
+  return 'w' + d.toISOString().slice(0, 10);
+}
+function daysLeftInWeek(ts) { const wd = (tashkent(ts).getUTCDay() + 6) % 7; return 7 - wd; } // today counts
+function seasonOf(ts) { // school year: September to August
+  const d = tashkent(ts); const y = d.getUTCFullYear(); const m = d.getUTCMonth();
+  const a = m >= 8 ? y : y - 1; return 'y' + a + '-' + String((a + 1) % 100).padStart(2, '0');
+}
+function yesterday(day) { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); }
+
+// ---------- the list of schools and universities ----------
+function loadDirectory(file) {
+  const raw = JSON.parse(fs.readFileSync(file || path.join(__dirname, 'schools.json'), 'utf8'));
+  const byId = new Map();
+  for (const [id, name, d, k, o] of raw.list) byId.set(id, { id, name, d, kind: k, own: o });
+  return { raw, byId, regions: raw.regions, districts: raw.districts };
+}
+
+function makeLeague({ store, dir, now }) {
+  now = now || (() => Date.now());
+  let custom = null; // schools added after a player asked for them
+  async function loadCustom() {
+    if (!custom) { custom = (await store.get('custom')) || []; for (const s of custom) dir.byId.set(s.id, s); }
+    return custom;
+  }
+  async function school(id) { await loadCustom(); const s = dir.byId.get(id); return s ? describe(s) : null; }
+  function describe(s) {
+    const d = dir.districts[s.d];
+    return { id: s.id, name: s.name, kind: s.kind, own: s.own, d: s.d, r: d ? d[0] : null, district: d ? d[1] : '', region: d ? dir.regions[d[0]] : '' };
+  }
+
+  // ---------- players ----------
+  async function getUser(uid) { return store.get('u:' + uid); }
+  async function saveUser(u) { await store.set('u:' + u.id, u); }
+  async function ensureUser(from) {
+    let u = await getUser(from.id);
+    if (!u) {
+      u = { id: String(from.id), name: cleanName(from.first_name), lang: /^ru|^be|^uk|^kk/i.test(from.language_code || '') ? 'ru' : 'uz', school: null, changes: 0, created: now(), remind: true, streak: 0, lastDay: null };
+      if (await store.add('seen:' + u.id, 1)) await store.incr('cnt:users');
+      await saveUser(u);
+      await store.zadd('remind', 1, u.id);
+    } else if (from.first_name && cleanName(from.first_name) !== u.name) { u.name = cleanName(from.first_name); await saveUser(u); }
+    return u;
+  }
+
+  async function join(uid, schoolId) {
+    const u = await getUser(uid); if (!u) throw httpErr(404, 'no user');
+    const s = await school(schoolId); if (!s) throw httpErr(400, 'unknown school');
+    if (u.school === schoolId) return u;
+    if (u.school && u.changes >= 1) throw httpErr(409, 'change used');
+    if (u.school) u.changes = (u.changes || 0) + 1;
+    if (u.school !== schoolId) { u.group = null; u.course = null; }
+    u.school = schoolId; u.ref = null;
+    await saveUser(u);
+    await store.incr('cnt:joined:' + schoolId);
+    return u;
+  }
+
+  // ---------- daily challenge ----------
+  const strip = (q) => ({ q: q.q, choices: q.choices, kind: q.kind });
+  async function playState(uid) {
+    const p = await store.get('p:' + dayOf(now()) + ':' + uid);
+    if (!p) return { status: 'new' };
+    if (!p.done && now() > p.deadline) await finish(uid, p);
+    if (p.done) return { status: 'done', score: p.score, correct: p.correct, total: p.qs.length };
+    return { status: 'playing', i: p.i, total: p.qs.length, question: strip(p.qs[p.i]), deadline: p.deadline, score: p.score };
+  }
+  async function start(uid) {
+    const u = await getUser(uid); if (!u || !u.school) throw httpErr(400, 'pick a school first');
+    const day = dayOf(now()); const key = 'p:' + day + ':' + uid;
+    let p = await store.get(key);
+    if (!p) {
+      const t = now();
+      const sch = await school(u.school);
+      p = { day, school: u.school, group: u.group || null, qs: makeSet(day, uid, sch && sch.kind === 'u' ? 'u' : 's'), i: 0, shownAt: t, startedAt: t, deadline: t + TIME_LIMIT_SEC * 1000, score: 0, correct: 0, log: [], done: false };
+      if (!(await store.add(key, p, 2 * 86400))) p = await store.get(key);
+      else await store.incr('cnt:plays:' + day);
+    }
+    return playState(uid);
+  }
+  async function answer(uid, i, choice) {
+    const day = dayOf(now()); const key = 'p:' + day + ':' + uid;
+    const p = await store.get(key); if (!p) throw httpErr(400, 'not started');
+    if (p.done) return { done: true, score: p.score, correct: p.correct, total: p.qs.length };
+    const t = now();
+    if (t > p.deadline) { await finish(uid, p); return { done: true, timeUp: true, score: p.score, correct: p.correct, total: p.qs.length }; }
+    if (Number(i) !== p.i) throw httpErr(409, 'wrong question');
+    const q = p.qs[p.i]; const ms = t - p.shownAt; const right = Number(choice) === q.answer;
+    const tooFast = right && ms < MIN_ANSWER_MS;
+    const pts = right && !tooFast ? pointsFor(ms) : 0;
+    p.score += pts; if (right && !tooFast) p.correct++;
+    p.log.push([p.i, Number(choice), ms, pts]);
+    p.i++; p.shownAt = t;
+    const res = { right, tooFast, points: pts, answer: q.answer, score: p.score };
+    if (p.i >= p.qs.length) { await finish(uid, p); return Object.assign(res, { done: true, correct: p.correct, total: p.qs.length }); }
+    await store.set(key, p, 2 * 86400);
+    return Object.assign(res, { next: { i: p.i, question: strip(p.qs[p.i]) }, deadline: p.deadline });
+  }
+  async function finish(uid, p) {
+    if (p.done) return;
+    p.done = true; p.finishedAt = now();
+    const key = 'p:' + p.day + ':' + uid;
+    await store.set(key, p, 2 * 86400);
+    const u = await getUser(uid);
+    if (u) {
+      u.streak = u.lastDay === yesterday(p.day) ? (u.streak || 0) + 1 : 1;
+      u.lastDay = p.day; u.lastScore = p.score;
+      await saveUser(u);
+    }
+    if (p.score > 0) await addPoints(uid, p.school, p.score, p.group);
+  }
+
+  // ---------- scores and rankings ----------
+  const periods = () => [weekOf(now()), seasonOf(now())];
+  async function addPoints(uid, schoolId, pts, group) {
+    const s = await school(schoolId); if (!s) return;
+    for (const per of periods()) {
+      const isWeek = per[0] === 'w';
+      if (group) await addGroupPoints(per, s, uid, group, pts, isWeek);
+      await store.zincr('m:' + per + ':' + schoolId, pts, String(uid));           // player inside the school
+      const sum = await store.incr('sum:' + per + ':' + schoolId, pts);
+      let n;
+      if (await store.add('pl:' + per + ':' + schoolId + ':' + uid, 1, isWeek ? WEEK_TTL : 400 * 86400)) n = await store.incr('n:' + per + ':' + schoolId);
+      else n = Number(await store.get('n:' + per + ':' + schoolId)) || 1;
+      const rating = Math.round((sum / (n + RATING_K)) * 10) / 10;
+      for (const lb of boards(per, s)) {
+        await store.zadd(lb, rating, schoolId);
+        if (isWeek && n === 1) await store.expire(lb, WEEK_TTL).catch(() => {});
+      }
+      if (isWeek && n === 1) for (const k of ['m:', 'sum:', 'n:']) await store.expire(k + per + ':' + schoolId, WEEK_TTL).catch(() => {});
+    }
+  }
+  // classes inside a school, faculties inside a university; for universities also a national board per field of study
+  async function addGroupPoints(per, s, uid, group, pts, isWeek) {
+    const base = per + ':' + s.id + ':' + group;
+    const sum = await store.incr('gsum:' + base, pts);
+    let n;
+    if (await store.add('gpl:' + base + ':' + uid, 1, isWeek ? WEEK_TTL : 400 * 86400)) n = await store.incr('gn:' + base);
+    else n = Number(await store.get('gn:' + base)) || 1;
+    const rating = Math.round((sum / (n + GROUP_K)) * 10) / 10;
+    await store.zadd('gb:' + per + ':' + s.id, rating, group);
+    if (s.kind === 'u' && group !== 'teach' && group !== 'other') await store.zadd('fb:' + per + ':' + group, rating, s.id);
+    if (isWeek && n === 1) for (const k of ['gsum:' + base, 'gn:' + base, 'gb:' + per + ':' + s.id, 'fb:' + per + ':' + group]) await store.expire(k, WEEK_TTL).catch(() => {});
+  }
+  async function groupBoard(schoolId, periodName) {
+    const per = periodKey(periodName); const rows = await store.zrange('gb:' + per + ':' + schoolId, 0, 30);
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      const base = per + ':' + schoolId + ':' + rows[i][0];
+      const [sum, n] = await store.getMany(['gsum:' + base, 'gn:' + base]);
+      out.push({ rank: i + 1, group: rows[i][0], rating: rows[i][1], players: Number(n) || 0, sum: Number(sum) || 0 });
+    }
+    return out;
+  }
+  async function fieldTop(periodName, field, limit) {
+    if (!UNI_GROUPS.includes(field)) return { total: 0, rows: [] };
+    const per = periodKey(periodName); const key = 'fb:' + per + ':' + field;
+    const rows = await store.zrange(key, 0, (limit || 50) - 1); await loadCustom();
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      const s = dir.byId.get(rows[i][0]); if (!s) continue; const d = describe(s);
+      const n = await store.get('gn:' + per + ':' + s.id + ':' + field);
+      out.push({ rank: i + 1, id: s.id, name: s.name, district: d.district, region: d.region, rating: rows[i][1], players: Number(n) || 0 });
+    }
+    return { total: await store.zcard(key), rows: out };
+  }
+  async function setGroup(uid, group, course) {
+    const u = await getUser(uid); if (!u || !u.school) throw httpErr(400, 'pick a school first');
+    const s = await school(u.school);
+    const allowed = s.kind === 'u' ? UNI_GROUPS : SCHOOL_GROUPS;
+    if (!allowed.includes(group)) throw httpErr(400, 'bad group');
+    u.group = group;
+    u.course = s.kind === 'u' && group !== 'teach' && Number(course) >= 1 && Number(course) <= 6 ? Number(course) : null;
+    await saveUser(u);
+    return u;
+  }
+
+  function boards(per, s) {
+    const k = s.kind === 'u' ? 'u' : 's';
+    const out = ['lb:' + per + ':' + k + ':all'];
+    if (s.r != null) out.push('lb:' + per + ':' + k + ':r' + s.r);
+    if (s.d != null) out.push('lb:' + per + ':' + k + ':d' + s.d);
+    return out;
+  }
+  function periodKey(name) { return name === 'season' ? seasonOf(now()) : weekOf(now()); }
+  async function schoolStats(per, id) {
+    const [sum, n] = await store.getMany(['sum:' + per + ':' + id, 'n:' + per + ':' + id]);
+    return { sum: Number(sum) || 0, players: Number(n) || 0 };
+  }
+  async function rankInfo(schoolId, periodName) {
+    const s = await school(schoolId); if (!s) return null;
+    const per = periodKey(periodName); const out = { school: s, period: periodName };
+    const [lbAll, lbR, lbD] = boards(per, s);
+    for (const [name, lb] of [['district', lbD], ['region', lbR], ['country', lbAll]]) {
+      if (!lb) continue;
+      const r = await store.zrank(lb, schoolId);
+      out[name] = { rank: r == null ? null : r + 1, total: await store.zcard(lb) };
+    }
+    const st = await schoolStats(per, schoolId); out.sum = st.sum; out.players = st.players;
+    out.rating = (await store.zscore(lbAll, schoolId)) || 0;
+    return out;
+  }
+  async function top({ period, kind, scope, idx, limit }) {
+    const per = periodKey(period); const k = kind === 'u' ? 'u' : 's';
+    const lb = 'lb:' + per + ':' + k + ':' + (scope === 'r' ? 'r' + Number(idx) : scope === 'd' ? 'd' + Number(idx) : 'all');
+    const rows = await store.zrange(lb, 0, Math.min(100, limit || 50) - 1);
+    await loadCustom();
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      const s = dir.byId.get(rows[i][0]); if (!s) continue;
+      const d = describe(s); const st = await schoolStats(per, s.id);
+      out.push({ rank: i + 1, id: s.id, name: s.name, district: d.district, region: d.region, rating: rows[i][1], players: st.players, sum: st.sum });
+    }
+    return { total: await store.zcard(lb), rows: out };
+  }
+  async function members(schoolId, periodName, limit) {
+    const per = periodKey(periodName);
+    const rows = await store.zrange('m:' + per + ':' + schoolId, 0, (limit || 30) - 1);
+    const users = await store.getMany(rows.map((r) => 'u:' + r[0]));
+    return rows.map((r, i) => ({ rank: i + 1, id: r[0], name: (users[i] && users[i].name) || '—', group: (users[i] && users[i].group) || null, course: (users[i] && users[i].course) || null, points: r[1] }));
+  }
+  async function myRankInSchool(uid, schoolId, periodName) {
+    const per = periodKey(periodName); const key = 'm:' + per + ':' + schoolId;
+    const r = await store.zrank(key, String(uid));
+    return { rank: r == null ? null : r + 1, total: await store.zcard(key), points: (await store.zscore(key, String(uid))) || 0 };
+  }
+  // weekly derby: you against the school right above you in your district (or right below, if you're first)
+  async function derby(schoolId) {
+    const s = await school(schoolId); if (!s || s.d == null) return null;
+    const per = weekOf(now()); const lb = boards(per, s)[2];
+    const r = await store.zrank(lb, schoolId); const daysLeft = daysLeftInWeek(now());
+    const mine = (await store.zscore(lb, schoolId)) || 0;
+    let rivalRow;
+    if (r == null) { const last = await store.zrange(lb, 0, 0); rivalRow = last[0]; } // not ranked yet: chase the leader
+    else if (r === 0) rivalRow = (await store.zrange(lb, 1, 1))[0];
+    else rivalRow = (await store.zrange(lb, r - 1, r - 1))[0];
+    if (!rivalRow) return { daysLeft, rival: null, first: r === 0 };
+    const rv = dir.byId.get(rivalRow[0]);
+    return { daysLeft, first: r === 0, rival: rv ? { id: rv.id, name: rv.name, rating: rivalRow[1] } : null, mine, diff: Math.round((mine - rivalRow[1]) * 10) / 10 };
+  }
+
+  // ---------- "I can't find my school" ----------
+  async function requestSchool(uid, { name, kind, d }) {
+    name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    if (name.length < 4) throw httpErr(400, 'name too short');
+    d = Number(d); if (!dir.districts[d]) throw httpErr(400, 'bad district');
+    kind = kind === 'u' ? 'u' : 's';
+    const open = await store.get('reqby:' + uid);
+    if (open) { const old = await store.get('req:' + open); if (old && old.status === 'pending') throw httpErr(429, 'request pending'); }
+    const id = String(await store.incr('cnt:req'));
+    const req = { id, uid: String(uid), name, kind, d, status: 'pending', at: now() };
+    await store.set('req:' + id, req); await store.set('reqby:' + uid, id);
+    return req;
+  }
+  async function pendingRequests() {
+    const ks = await store.keys('req:'); const all = await store.getMany(ks);
+    return all.filter((r) => r && r.status === 'pending').sort((a, b) => a.at - b.at);
+  }
+  async function decide(reqId, ok) {
+    const req = await store.get('req:' + reqId); if (!req || req.status !== 'pending') return null;
+    req.status = ok ? 'approved' : 'rejected'; req.decidedAt = now();
+    if (ok) {
+      await loadCustom();
+      const s = { id: 'x' + req.id, name: req.name, d: req.d, kind: req.kind, own: 'n' };
+      custom.push(s); dir.byId.set(s.id, s);
+      await store.set('custom', custom);
+      req.schoolId = s.id;
+      const u = await getUser(req.uid);
+      if (u && !u.school) { u.school = s.id; await saveUser(u); }
+    }
+    await store.set('req:' + reqId, req);
+    return req;
+  }
+  async function myRequest(uid) { const id = await store.get('reqby:' + uid); return id ? store.get('req:' + id) : null; }
+
+  // ---------- owner stats ----------
+  async function stats() {
+    const day = dayOf(now()); const per = weekOf(now());
+    const [users, plays, reqs] = await store.getMany(['cnt:users', 'cnt:plays:' + day, 'cnt:req']);
+    return {
+      users: Number(users) || 0, playsToday: Number(plays) || 0, requests: Number(reqs) || 0,
+      pending: (await pendingRequests()).length,
+      schoolsThisWeek: await store.zcard('lb:' + per + ':s:all'), unisThisWeek: await store.zcard('lb:' + per + ':u:all'),
+      top: (await top({ period: 'week', kind: 's', scope: 'all', limit: 5 })).rows
+    };
+  }
+
+  return {
+    dir, school, describe, loadCustom, getUser, saveUser, ensureUser, join, playState, start, answer, finish, addPoints,
+    rankInfo, top, members, groupBoard, fieldTop, setGroup, myRankInSchool, derby, requestSchool, pendingRequests, decide, myRequest, stats,
+    dayOf: () => dayOf(now()), weekOf: () => weekOf(now()), seasonOf: () => seasonOf(now()),
+    custom: async () => (await loadCustom()).map((s) => [s.id, s.name, s.d, s.kind, s.own])
+  };
+}
+
+function cleanName(n) { return String(n || 'Player').replace(/[<>\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || 'Player'; }
+function httpErr(code, msg) { const e = new Error(msg); e.status = code; return e; }
+
+module.exports = { SCHOOL_GROUPS, UNI_GROUPS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };

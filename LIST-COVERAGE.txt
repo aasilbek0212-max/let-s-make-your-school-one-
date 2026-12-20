@@ -1,0 +1,24 @@
+School and university list — what it covers
+
+File: school-and-university-list.csv (opens in Excel). 10,986 entries: 10,746 schools and 240 universities, each with region
+and district (or city for universities). The game uses the same list (schools.json).
+
+SCHOOLS: 10,746
+- Source: edustats.uz open school directory (10,771 entries, read page by page on 20 Dec 2026). I removed 25 duplicates
+  (mainly Taxiatosh, listed twice as a city and a district) and merged "Sh.Rashidov" into "Sharof Rashidov tumani".
+- Public schools: 10,474. State statistics (stat.uz, 2025): a bit over 11,000 schools, 551 of them private, so about
+  10,500 public. The public-school list is close to complete (about 99%).
+- Private schools: 272 of about 551 (roughly half). I found no full official list of private schools online.
+- Tashkent city looks thinner than the rest (some districts have gaps in school numbers).
+
+UNIVERSITIES: 240
+- Sources: infoedu.uz list of 204 (101 state, 72 non-state, 31 foreign branches), oliygoh.uz list of 87 non-state
+  universities, the 2025 admission-quota document on gov.uz, talimtelekanali.uz list of non-state branches, and a few
+  military and law-enforcement academies.
+- Official count at the start of 2025-26: 215 including branches. The list has 240 because campuses and branches are
+  listed separately. Tashkent medical institutes merged in 2025 into Toshkent davlat tibbiyot universiteti (only the new name is listed).
+- Faculties: no public list of every faculty exists, so students pick their field of study (13 fields) and course instead.
+
+MISSING ONE?
+Students tap "Maktabim yoki universitetim ro'yxatda yo'q", pick region and district and type the name. You get a
+Telegram message with ✅ / ❌; one tap adds it for everyone and puts that student in it.
