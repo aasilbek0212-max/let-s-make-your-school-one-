@@ -309,8 +309,9 @@ async function main() {
   sent.length = 0;
   await app2.bot.handle({ message: { chat: { id: 555, type: 'private' }, from: { id: 555, first_name: 'Jasur', language_code: 'uz' }, text: '/start s_' + andijon12[0].slice(1).replace(/^/, '') } });
   await app2.bot.handle({ message: { chat: { id: 556, type: 'private' }, from: { id: 556, first_name: 'Olga', language_code: 'ru' }, text: '/start s_' + andijon12[0] } });
-  const inv = sent.find((s) => s.body.chat_id === 556);
-  assert(inv.body.text.includes('Тебя пригласили')); assert(inv.body.reply_markup.inline_keyboard[0][0].web_app.url.includes('?s=' + andijon12[0]));
+  const inv = sent.find((s) => s.body.chat_id === 556 && s.body.reply_markup);
+  assert(inv.body.text.includes('Тебя пригласили'));
+  assert(sent.some((s) => s.body.chat_id === 556 && /Основатель/.test(s.body.text) && /2-й игрок/.test(s.body.text)), 'new player hears their founder number'); assert(inv.body.reply_markup.inline_keyboard[0][0].web_app.url.includes('?s=' + andijon12[0]));
   ok('bot /start with an invite link: Russian for Russian Telegram, opens the game on that school');
 
   const u556 = await app2.league.getUser('556'); assert.strictEqual(u556.ref, andijon12[0]); assert.strictEqual(u556.lang, 'ru');
@@ -528,6 +529,49 @@ async function main() {
   assert.strictEqual((await app2.league.getUser('901')).group, null, 'a faculty that is not in the new list asks the student to pick again');
   ok('corrected faculty lists: earlier choices move to the same faculty, or the student is asked to pick again');
 
+  // ---------- launch push: founder numbers, invite badge, the owner's 100-player counter ----------
+  {
+    const st = memoryStore(null); sent.length = 0;
+    let pclock = Date.parse('2026-12-21T10:00:00Z'); const pnow = () => pclock; // before the push starts
+    const ap = createApp({ TELEGRAM_BOT_TOKEN: token, OWNER_ID: '999', PUBLIC_URL: 'https://league.example.com', PUSH_START: '2026-12-21T14:10:00Z', PUSH_END: '2026-12-23T18:59:59Z', FOUNDERS: '4' }, { store: st, now: pnow, fetch: fakeFetch });
+    await ap.bot.setup();
+    await ap.league.ensureUser({ id: 7001, first_name: 'Early' }); // an old player, from before the push
+    pclock = Date.parse('2026-12-21T15:00:00Z');
+    const host = await ap.league.ensureUser({ id: 7002, first_name: 'Host' });
+    assert.strictEqual(host.founder, 2, 'second player ever gets founder #2');
+    for (const [id, nm] of [[7003, 'Ali'], [7004, 'Vali'], [7005, 'Gani']]) {
+      await ap.bot.handle({ message: { chat: { id, type: 'private' }, from: { id, first_name: nm, language_code: 'uz' }, text: '/start s_' + andijon12[0] + '_i7002' } });
+    }
+    assert.strictEqual((await ap.league.getUser('7004')).founder, 4);
+    assert.strictEqual((await ap.league.getUser('7005')).founder, undefined, 'after the first FOUNDERS players nobody else gets the badge');
+    assert(sent.some((x) => x.body.chat_id === 7003 && /3-o'yinchisi/.test(x.body.text)), 'welcome says the founder number');
+    assert(!sent.some((x) => x.body.chat_id === 7005 && /Asoschi/.test(x.body.text || '')), 'no founder message once the places are gone');
+    const old = await ap.league.getUser('7001'); const ps0 = await ap.league.pushState(old);
+    assert.strictEqual(ps0.founder, 1, 'the player from before the push keeps founder #1'); assert.strictEqual(ps0.users, 5); assert.strictEqual(ps0.left, 0); assert.strictEqual(ps0.live, true);
+    // invited friends count when they play their first round; the third one makes the host an ambassador
+    sent.length = 0;
+    for (const id of ['7003', '7004', '7005']) { await ap.league.join(id, andijon12[0]); await ap.league.setGroup(id, 'g8'); await ap.league.start(id); }
+    await new Promise((r) => setTimeout(r, 30));
+    const toHost = sent.filter((x) => x.body.chat_id === '7002' || x.body.chat_id === 7002).map((x) => x.body.text);
+    assert.strictEqual(toHost.length, 3, 'host hears about each friend who played');
+    assert(/1\/3/.test(toHost[0]) && /Elchi/.test(toHost[2]), 'progress, then the badge');
+    const hp = await ap.league.pushState(await ap.league.getUser('7002'));
+    assert.strictEqual(hp.friends, 3); assert.strictEqual(hp.ambassador, true); assert.strictEqual(hp.joined, 3);
+    // owner's counter: only players who joined after the push started
+    const ch = await ap.league.challenge();
+    assert.strictEqual(ch.joined, 4); assert.strictEqual(ch.played, 3); assert.strictEqual(ch.src.invite, 3); assert.strictEqual(ch.src.self, 1);
+    sent.length = 0;
+    await ap.bot.handle({ message: { chat: { id: 999, type: 'private' }, from: { id: 999, first_name: 'Owner' }, text: '/stats' } });
+    const so = sent.find((x) => x.body.chat_id === 999 && /Challenge/.test(x.body.text));
+    assert(so && /5 \/ 100 new players/.test(so.body.text) && /3 of them played/.test(so.body.text), '/stats starts with the challenge counter');
+    // the app sees the push card data; team list marks founders
+    const mem = await ap.league.members(andijon12[0], 'week', 30);
+    pclock = Date.parse('2026-12-24T08:00:00Z');
+    assert.strictEqual((await ap.league.pushState(await ap.league.getUser('7003'))).live, false, 'card ends after Wednesday');
+    assert(Array.isArray(mem));
+    ok('launch push: founder numbers for the first players, Elchi badge after 3 friends play, /stats shows new players toward 100');
+  }
+
   // ---------- database safety: every command stays inside "sl:" ----------
   const cmds = [];
   const realFetch = global.fetch;
@@ -539,7 +583,7 @@ async function main() {
   const up = makeStore({ UPSTASH_REDIS_REST_URL: 'https://db.example', UPSTASH_REDIS_REST_TOKEN: 't' });
   const app3 = createApp({ DEV_LOGIN: '1' }, { store: up, now });
   await app3.league.ensureUser({ id: 9, first_name: 'X' }); await app3.league.join('9', andijon12[0]); await app3.league.setGroup('9', 'g7'); await app3.league.start('9');
-  await app3.league.addPoints('9', andijon12[0], 50, 'g7'); await app3.league.top({ period: 'week', kind: 's', scope: 'all' }); await app3.league.pendingRequests(); await app3.league.stats();
+  await app3.league.addPoints('9', andijon12[0], 50, 'g7'); await app3.league.top({ period: 'week', kind: 's', scope: 'all' }); await app3.league.pendingRequests(); await app3.league.stats(); await app3.league.challenge(); await app3.league.pushState(await app3.league.getUser('9'));
   global.fetch = realFetch;
   const bad = cmds.filter((c) => { const op = c[0]; if (/FLUSH|KEYS|RENAME|SELECT|CONFIG/.test(op)) return true;
     if (op === 'SCAN') return !String(c[3]).startsWith('sl:'); if (op === 'MGET') return c.slice(1).some((k) => !k.startsWith('sl:'));

@@ -47,8 +47,20 @@ function loadDirectory(file) {
   return { raw, byId, regions: raw.regions, districts: raw.districts, fac };
 }
 
-function makeLeague({ store, dir, now }) {
+// 48-hour launch push (Dec 21-23, 2026): the first FOUNDERS players get the "Asoschi" badge for good,
+// and a player whose invited friends have played their first round (AMBASSADOR of them) gets "Elchi".
+// Change the dates and numbers on Render with PUSH_START, PUSH_END and FOUNDERS, without editing code.
+const PUSH_DEFAULT = { start: '2026-12-21T14:10:00Z', end: '2026-12-23T18:59:59Z', founders: 150, ambassador: 3 };
+function pushConfig(env) {
+  env = env || {};
+  const ts = (v, d) => { const n = Date.parse(v || ''); return Number.isFinite(n) ? n : Date.parse(d); };
+  const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n) : d; };
+  return { start: ts(env.PUSH_START, PUSH_DEFAULT.start), end: ts(env.PUSH_END, PUSH_DEFAULT.end), founders: num(env.FOUNDERS, PUSH_DEFAULT.founders), ambassador: num(env.AMBASSADOR_FRIENDS, PUSH_DEFAULT.ambassador) };
+}
+
+function makeLeague({ store, dir, now, push }) {
   now = now || (() => Date.now());
+  const PUSH = push || pushConfig();
   let custom = null; // schools added after a player asked for them
   async function loadCustom() {
     if (!custom) { custom = (await store.get('custom')) || []; for (const s of custom) dir.byId.set(s.id, s); }
@@ -100,7 +112,8 @@ function makeLeague({ store, dir, now }) {
   }
   async function countNewUser(u) {
     const day = dayOf(u.created || now()); const per = weekOf(u.created || now());
-    await store.incr('cnt:users');
+    const nth = await store.incr('cnt:users');
+    if (nth <= PUSH.founders && !u.founder) { u.founder = nth; await saveUser(u); } // one of the first players: "Asoschi" badge
     await store.incr('cnt:src:' + u.src);
     await store.incr('cnt:new:' + day); await store.expire('cnt:new:' + day, WEEK_TTL);
     await store.incr('cnt:new:' + day + ':' + u.src); await store.expire('cnt:new:' + day + ':' + u.src, WEEK_TTL);
@@ -174,7 +187,7 @@ function makeLeague({ store, dir, now }) {
         if (!u.played) { // first round ever: count who came through a friend and actually played
           u.played = day; await saveUser(u);
           await store.incr('cnt:played:' + (u.src || 'before'));
-          if (u.by) await store.zincr('invplay', 1, u.by);
+          if (u.by) { const n = await store.zincr('invplay', 1, u.by); emit({ type: 'friendPlayed', by: String(u.by), uid: String(uid), n: Math.round(n) }); }
         }
       }
       else { if (!(await store.add('lock:' + day + ':' + uid + ':' + r, 1, 3600))) return playState(uid); await store.set(key, np, 2 * 86400); }
@@ -521,7 +534,7 @@ function makeLeague({ store, dir, now }) {
     const rows = await store.zrange('m:' + per + ':' + schoolId, 0, (limit || 30) - 1);
     const users = await store.getMany(rows.map((r) => 'u:' + r[0]));
     const today = dayOf(now()); const yd = yesterday(today);
-    return rows.map((r, i) => { const u = users[i] || {}; return { rank: i + 1, id: r[0], name: u.name || '—', group: u.group || null, course: u.course || null, points: r[1], streak: u.lastDay === today || u.lastDay === yd ? u.streak || 0 : 0 }; });
+    return rows.map((r, i) => { const u = users[i] || {}; return { rank: i + 1, id: r[0], name: u.name || '—', group: u.group || null, course: u.course || null, points: r[1], streak: u.lastDay === today || u.lastDay === yd ? u.streak || 0 : 0, founder: !!u.founder || (!!u.created && u.created < PUSH.start) }; });
   }
   async function myRankInSchool(uid, schoolId, periodName) {
     const per = periodKey(periodName); const key = 'm:' + per + ':' + schoolId;
@@ -598,6 +611,28 @@ function makeLeague({ store, dir, now }) {
     return req;
   }
   async function myRequest(uid) { const id = await store.get('reqby:' + uid); return id ? store.get('req:' + id) : null; }
+
+  // ---------- launch push: founders counter, invite badge ----------
+  async function pushState(u) {
+    if (u.founder == null && (u.created || 0) < PUSH.start) { u.founder = true; await saveUser(u); } // played before the push started
+    const users = Number(await store.get('cnt:users')) || 0;
+    const friends = Math.round((await store.zscore('invplay', String(u.id))) || 0);
+    const joined = Math.round((await store.zscore('inv:all', String(u.id))) || 0);
+    return { users, founders: PUSH.founders, left: Math.max(0, PUSH.founders - users), founder: u.founder || null, friends, joined, need: PUSH.ambassador, ambassador: friends >= PUSH.ambassador, end: PUSH.end, live: now() < PUSH.end };
+  }
+  // owner's view of the 100-player challenge: real players who joined since the push started
+  async function challenge() {
+    const ids = (await store.keys('u:')).filter((k) => /^u:\d+$/.test(k));
+    const users = (await store.getMany(ids)).filter(Boolean).filter((u) => (u.created || 0) >= PUSH.start);
+    const out = { start: PUSH.start, end: PUSH.end, goal: 100, joined: users.length, played: 0, withSchool: 0, src: {}, byDay: {} };
+    for (const u of users) {
+      if (u.played || u.lastDay) out.played++;
+      if (u.school) out.withSchool++;
+      out.src[u.src || 'self'] = (out.src[u.src || 'self'] || 0) + 1;
+      const d = dayOf(u.created); out.byDay[d] = (out.byDay[d] || 0) + 1;
+    }
+    return out;
+  }
 
   // ---------- owner stats ----------
   // Players from before this was tracked are counted once from their saved records (runs one time).
@@ -678,6 +713,7 @@ function makeLeague({ store, dir, now }) {
 
   return {
     dir, school, describe, loadCustom, getUser, saveUser, ensureUser, join, playState, start, answer, finish, addPoints,
+    pushState, challenge, PUSH,
     rankInfo, top, members, groupBoard, fieldTop, setGroup, facultiesOf, customFac, requestFaculty, myRankInSchool, derby, requestSchool, pendingRequests, decide, myRequest, stats, backfillStats, onEvent, weekPlayers, duelOf, settleDuel, schoolBonus, geniusState, geniusStart, geniusAnswer, saveChat, chatInfo, joinChat, chatTop, parseRef, setHeard, countShare,
     STREAK_BONUS, HARD_X, DUEL_BONUS,
     dayOfTs: (ts) => dayOf(ts), hourNow: () => tashkent(now()).getUTCHours(),
@@ -689,4 +725,4 @@ function makeLeague({ store, dir, now }) {
 function cleanName(n) { return String(n || 'Player').replace(/[<>\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || 'Player'; }
 function httpErr(code, msg) { const e = new Error(msg); e.status = code; return e; }
 
-module.exports = { REPLAY_CAP, STREAK_BONUS, DUEL_BONUS, SOURCES, HEARD, SHARES, SCHOOL_GROUPS, UNI_GROUPS, FIELDS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };
+module.exports = { pushConfig, PUSH_DEFAULT, REPLAY_CAP, STREAK_BONUS, DUEL_BONUS, SOURCES, HEARD, SHARES, SCHOOL_GROUPS, UNI_GROUPS, FIELDS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };

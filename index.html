@@ -98,6 +98,7 @@ canvas{width:100%;border-radius:16px;margin-top:10px;display:block}
 .gridg.u{grid-template-columns:1fr 1fr}
 .gbtn{background:var(--soft);border-radius:12px;padding:10px 6px;font-weight:600;font-size:13px}
 .gbtn.on{background:var(--brand);color:#fff}
+.push{border:2px solid #fbbf24;background:linear-gradient(160deg,#fffbeb,#fff)}.pbar{background:#fde68a;border-radius:99px;height:14px;overflow:hidden;margin:8px 0}.pbar i{display:block;height:14px;border-radius:99px;background:linear-gradient(90deg,#f59e0b,#ea580c)}.pnum{display:flex;justify-content:space-between;font-weight:800}.badge{display:inline-block;background:#1e3a8a;color:#fff;border-radius:99px;padding:6px 12px;font-weight:800;margin:6px 6px 0 0}.adots{display:flex;gap:8px;margin:8px 0}.adots span{flex:1;height:10px;border-radius:99px;background:#e5e7eb}.adots span.on{background:#16a34a}.pfine{font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -162,6 +163,7 @@ function renderPick() {
   const kindSeg = `<div class="seg"><button data-k="s" class="${S.kind === 's' ? 'on' : ''}">🏫 ${t('pickSchool')}</button><button data-k="u" class="${S.kind === 'u' ? 'on' : ''}">🎓 ${t('pickUni')}</button></div>`;
   let body = '';
   if (ME.request && ME.request.status === 'pending') body += `<div class="banner">${esc(t('requestPending', { name: ME.request.name }))}</div>`;
+  if (ME.push && typeof ME.push.founder === 'number') body += `<div class="banner">${esc(t('founderYou', { n: ME.push.founder }))} · ${esc(t('pushTitle', { max: ME.push.founders }))}</div>`;
   if (ME.suggested) body += `<div class="card"><div class="muted">${esc(t('yourSchool'))}?</div><h2>${esc(ME.suggested.name)}</h2><div class="muted">${esc(ME.suggested.district)}, ${esc(regionName(ME.suggested.region))}</div><button class="big gold" data-join="${esc(ME.suggested.id)}">${t('join')}</button></div>`;
   body += `<div class="card"><h2>${t('pickTitle')}</h2>${kindSeg}<input id="q" placeholder="${esc(S.r == null ? t('searchAll') : t('search'))}" value="${esc(S.q)}" autocomplete="off"><div id="pl" class="list"></div></div>`;
   body += `<button class="big ghost" id="nf">${t('notFound')}</button><p class="muted center">${t('safety')}</p>`;
@@ -293,7 +295,7 @@ function viewPlay() {
   const needGroup = !ME.user.group || (k === 'u' && !facOf(ME.school.id, ME.user.group) && ME.user.group !== 'teach' && ME.user.group !== 'found');
   const askGroup = needGroup ? `<div class="banner">${esc(k === 'u' ? t('pickFacultyNow') : t('groupWhy_s'))} <button class="big" id="pg">${k === 'u' ? t('facultyTitle') : t('groupTitle_s')}</button></div>` : '';
   const pend = ME.request && ME.request.status === 'pending' && ME.request.type === 'fac' ? `<div class="banner">${esc(t('facPending', { name: ME.request.name }))}</div>` : '';
-  $('#view').innerHTML = askGroup + pend + today + geniusCard() + `<div class="card row"><div class="stat"><b>${fmt(me.points || 0)}</b><span class="muted">${t('yourTotal')}</span></div><div class="stat"><b>${me.rank || '—'}</b><span class="muted">${esc(t('you'))} / ${me.total || 0}</span></div></div>`
+  $('#view').innerHTML = askGroup + pend + today + pushCard() + geniusCard() + `<div class="card row"><div class="stat"><b>${fmt(me.points || 0)}</b><span class="muted">${t('yourTotal')}</span></div><div class="stat"><b>${me.rank || '—'}</b><span class="muted">${esc(t('you'))} / ${me.total || 0}</span></div></div>`
     + streakCard() + duelCard()
     + `<div class="card"><p class="muted" style="margin:0">${esc(t('inviteHint'))}</p><button class="big ghost" id="inv">${t('invite')}</button></div>`;
   const go = $('#go'); if (go) go.onclick = () => startQuiz(false);
@@ -303,8 +305,23 @@ function viewPlay() {
   const stg = $('#stg'); if (stg) stg.onclick = () => story('tg', p.best);
   const sig = $('#sig'); if (sig) sig.onclick = () => story('ig', p.best);
   $('#inv').onclick = invite;
+  const pi = $('#pinv'); if (pi) pi.onclick = invite;
 }
 
+// launch push: the first N players get "Asoschi" for good; 3 invited friends who play make you "Elchi"
+function pushCard() {
+  const P = ME.push; if (!P) return '';
+  const badges = (P.founder ? `<span class="badge">${esc(typeof P.founder === 'number' ? t('founderYou', { n: P.founder }) : t('founderYouOld'))}</span>` : '') + (P.ambassador ? `<span class="badge">${esc(t('ambDone', { n: P.friends }))}</span>` : '');
+  if (!P.live) return badges ? `<div class="card">${badges}</div>` : '';
+  const pc = Math.min(100, Math.round((P.users / P.founders) * 100));
+  const dots = Array.from({ length: P.need }, (_, i) => `<span class="${i < P.friends ? 'on' : ''}"></span>`).join('');
+  return `<div class="card push"><h2>${esc(t('pushTitle', { max: P.founders }))}</h2>
+    <div class="pnum"><span>${fmt(P.users)}</span><span>${fmt(P.founders)}</span></div><div class="pbar"><i style="width:${pc}%"></i></div>
+    <p class="muted" style="margin:0">${esc(P.left > 0 ? t('pushNow', { users: fmt(P.users), left: fmt(P.left) }) : t('pushFull', { max: P.founders }))}</p>
+    ${badges ? `<div>${badges}</div>` : `<p class="muted">${esc(t('founderNot', { max: P.founders }))}</p>`}
+    ${P.ambassador ? '' : `<h3 style="margin:14px 0 2px">${esc(t('ambTitle'))}</h3><p class="muted" style="margin:0">${esc(t('ambHow', { need: P.need }))}</p><div class="adots">${dots}</div><div><b>${esc(t('ambProgress', { n: P.friends, need: P.need }))}</b></div>`}
+    <button class="big gold" id="pinv">${t('invite')}</button><p class="pfine">${esc(t('pushEnds'))}</p></div>`;
+}
 // "Daho 5": five very hard questions once a day, after the first round
 function geniusCard() {
   const g = ME.genius; if (!g) return '';
@@ -483,7 +500,7 @@ async function viewTeam() {
   } else dh = `<p class="muted">${esc(t('inviteHint'))}</p>`;
   $('#derby').innerHTML = `<h2>⚔️ ${t('derby')}</h2>` + dh;
   $('#grp').innerHTML = tm.groups && tm.groups.length ? tm.groups.map((g) => rankRow(g.rank, esc(groupName(g.group)), `${g.players} ${t('players')}`, g.rating, g.group === ME.user.group, tm.groups[0].rating, 'group')).join('') : `<p class="muted">${t('noRankYet')}</p>`;
-  $('#mem').innerHTML = tm.members.length ? tm.members.map((m) => rankRow(m.rank, esc(m.name) + (m.streak >= 3 ? ` <span class="fb3">🔥${m.streak}</span>` : ''), m.group ? esc(groupName(m.group, m.course)) : '', m.points, m.id === ME.user.id, tm.members[0].points, 'me')).join('') : `<p class="muted">${t('noRankYet')}</p>`;
+  $('#mem').innerHTML = tm.members.length ? tm.members.map((m) => rankRow(m.rank, esc(m.name) + (m.founder ? ` <span title="${esc(t('badgeFounder'))}">🎖</span>` : '') + (m.streak >= 3 ? ` <span class="fb3">🔥${m.streak}</span>` : ''), m.group ? esc(groupName(m.group, m.course)) : '', m.points, m.id === ME.user.id, tm.members[0].points, 'me')).join('') : `<p class="muted">${t('noRankYet')}</p>`;
   ME.week = tm.week; drawCard(tm.week);
 }
 function drawCard(w) {

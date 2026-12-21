@@ -95,6 +95,8 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
     const u = await league.ensureUser(m.from, ref);
     const lang = u.lang;
     if (text.startsWith('/start')) {
+      // one of the first players: tell them their number (sent first, so the Play button stays the last message)
+      if (u.fresh && typeof u.founder === 'number') await send(m.chat.id, t(lang, 'founderWelcome', { n: u.founder, max: (league.PUSH && league.PUSH.founders) || 150 })).catch(() => {});
       if (ref.chat) { // came from a group's Play button: join that group's ranking
         const info = await league.joinChat(u.id, ref.chat);
         if (info) await send(m.chat.id, t(lang, 'grpJoined', { title: esc(info.title || '') }));
@@ -114,7 +116,7 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
       if (u.remind) await store.zadd('remind', 1, u.id); else await store.zrem('remind', u.id);
       return send(m.chat.id, t(lang, u.remind ? 'remindOn' : 'remindOff'));
     }
-    if (text.startsWith('/stats') && isOwner(m.from.id)) return send(m.chat.id, statsText(await league.stats()));
+    if (text.startsWith('/stats') && isOwner(m.from.id)) return send(m.chat.id, challengeText(await league.challenge()) + '\n\n' + statsText(await league.stats()));
     if (text.startsWith('/announce') && isOwner(m.from.id)) {
       const body = text.replace(/^\/announce(@\w+)?\s*/, '');
       if (!body) return send(m.chat.id, 'Write the announcement after /announce, for example:\n\n/announce Yangi yangilanish! Endi tezroq javob bersang ko\'proq ball olasan ⚡\n---\nНовое обновление! Отвечай быстрее и получай больше очков ⚡\n\nThe part after --- goes to Russian-speaking players. Without it, everyone gets the first part.');
@@ -178,6 +180,14 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
   function heardButtons(lang) {
     const b = (k) => ({ text: t(lang, 'heard_' + k), callback_data: 'heard:' + k });
     return { inline_keyboard: [[b('friend'), b('insta')], [b('tgchan'), b('tiktok')], [b('teacher'), b('other')]] };
+  }
+  // the 100-new-players challenge, at the top of /stats
+  function challengeText(c) {
+    const filled = Math.min(10, Math.floor((c.joined / c.goal) * 10));
+    const label = { invite: "friend's invite", story: "friend's story", link: 'shared link', group: 'Telegram group', self: 'found it themselves' };
+    const src = Object.entries(c.src).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${label[k] || k} ${n}`).join(' · ');
+    return [`🎯 <b>Challenge: ${c.joined} / ${c.goal} new players</b>`, '▰'.repeat(filled) + '▱'.repeat(10 - filled),
+      `🎮 ${c.played} of them played a round · 🏫 ${c.withSchool} picked a school or university`, src ? 'How they came: ' + esc(src) : 'Nobody new yet.'].join('\n');
   }
   function statsText(s) {
     const n = (x) => Number(x || 0).toLocaleString('en-US');
@@ -278,6 +288,14 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
         }
       }
       return n;
+    }
+    if (ev.type === 'friendPlayed') { // a friend you invited played their first round
+      const [inv, friend] = [await league.getUser(ev.by), await league.getUser(ev.uid)];
+      if (!inv || inv.remind === false) return 0;
+      const need = (league.PUSH && league.PUSH.ambassador) || 3;
+      const key = ev.n === need ? 'friendAmb' : ev.n < need ? 'friendPlayed' : 'friendMore';
+      await send(inv.id, t(inv.lang, key, { name: esc(friend ? friend.name : '?'), n: ev.n, need, left: need - ev.n }), { reply_markup: playButton(inv.lang) }).catch(() => {});
+      return 1;
     }
     return 0;
   }

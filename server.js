@@ -14,7 +14,7 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const { makeStore } = require('./store');
-const { makeLeague, loadDirectory, httpErr } = require('./league');
+const { makeLeague, loadDirectory, httpErr, pushConfig } = require('./league');
 const { makeBot, checkInitData } = require('./bot');
 const textsLib = require('./texts');
 
@@ -22,7 +22,7 @@ function createApp(env, opts) {
   opts = opts || {};
   const store = opts.store || makeStore(env);
   const dir = loadDirectory(opts.directoryFile);
-  const league = makeLeague({ store, dir, now: opts.now });
+  const league = makeLeague({ store, dir, now: opts.now, push: pushConfig(env) });
   const texts = textsLib.make({ uz: env.APP_NAME_UZ || undefined, ru: env.APP_NAME_RU || undefined });
   const publicUrl = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
   const token = env.TELEGRAM_BOT_TOKEN || '';
@@ -82,6 +82,7 @@ function createApp(env, opts) {
     const out = { user: { id: u.id, name: u.name, lang: u.lang, streak: u.lastDay && (u.lastDay === league.dayOf() || isYesterday(u.lastDay, league.dayOf())) ? u.streak : 0, changes: u.changes || 0, remind: !!u.remind, group: u.group || null, course: u.course || null }, school: s, day: league.dayOf(), bot: bot && bot.username, appName: texts.NAME };
     if (!s && u.ref) out.suggested = await league.school(u.ref);
     out.request = await league.myRequest(u.id);
+    out.push = await league.pushState(u).catch(() => null);
     if (s) {
       out.play = await league.playState(u.id);
       out.week = await league.rankInfo(s.id, 'week');
@@ -159,6 +160,7 @@ function createApp(env, opts) {
 .kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.kpi{background:#f4f5fb;border-radius:12px;padding:12px}.kpi b{display:block;font-size:26px}.kpi span{color:#555;font-size:13px}
 .bar{background:#e8eaf6;border-radius:6px;height:10px;min-width:2px}.bar i{display:block;height:10px;border-radius:6px;background:#3949ab}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:700px){.two{grid-template-columns:1fr}}.muted{color:#666;font-size:13px}</style>
 <h2>${escHtml(texts.NAME.uz)} — owner stats</h2><p class="muted">Tashkent time, ${escHtml(league.dayOf())}. Reload the page for fresh numbers.</p>
+${challengeHtml(await league.challenge())}
 ${adminStats(st)}
 <h3>Announce an update to all players</h3>
 <p class="muted">Goes to ${bot ? await bot.audience() : 0} players (everyone who hasn't turned reminders off), with a Play button. Last one: ${escHtml(lastAnn)}. Reminders last sent: ${escHtml(lastRem)}.</p>
@@ -223,6 +225,15 @@ const HEARD_LABEL = { friend: 'A friend told them', insta: 'Instagram', tgchan: 
 const SHARE_LABEL = { inv: 'Invite cards sent', tg: 'Telegram stories', ig: 'Instagram stories', card: 'Result pictures saved' };
 function pct(n, total) { return total ? Math.round((n / total) * 100) + '%' : '0%'; }
 function bar(n, max) { return `<div class="bar"><i style="width:${max ? Math.max(2, Math.round((n / max) * 100)) : 0}%"></i></div>`; }
+// the 100-new-players challenge (Dec 21-23): who joined since it started, and how many really played
+function challengeHtml(c) {
+  const pctDone = Math.min(100, Math.round((c.joined / c.goal) * 100));
+  const tk = (ts) => new Date(ts + 5 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  const src = Object.entries(c.src).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${escHtml(SRC_LABEL[k] || k)}: ${n}`).join(' · ') || 'nobody yet';
+  const days = Object.entries(c.byDay).sort().map(([d, n]) => `${d}: ${n}`).join(' · ');
+  return `<h3>🎯 100 new players challenge</h3><div class="kpis"><div class="kpi"><b>${c.joined} / ${c.goal}</b><span>new players since ${tk(c.start)} Tashkent</span></div><div class="kpi"><b>${c.played}</b><span>of them played a round</span></div><div class="kpi"><b>${c.withSchool}</b><span>picked a school or university</span></div></div>
+<div class="bar" style="margin-top:10px;height:14px"><i style="width:${pctDone}%;height:14px"></i></div><p class="muted">How they came: ${src}${days ? '<br>By day: ' + days : ''}<br>Ends ${tk(c.end)} Tashkent time.</p>`;
+}
 function adminStats(st) {
   const e = escHtml; const fmt = (n) => Number(n || 0).toLocaleString('en-US');
   const tracked = Object.values(st.src).reduce((a, b) => a + b, 0);
