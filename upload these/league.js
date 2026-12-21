@@ -2,14 +2,16 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { makeSet, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC } = require('./challenges');
+const { makeRound, levelOf, timeLimitSec, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC } = require('./challenges');
 
 const MIN_ANSWER_MS = 800;      // answers faster than this don't count (bots and copying)
 const RATING_K = 10;            // rating = points / (players + 10)
 const GROUP_K = 3;              // classes and faculties inside a school: points / (players + 3)
 // groups a player can pick: classes for schools, fields of study for universities, teachers for both
 const SCHOOL_GROUPS = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8', 'g9', 'g10', 'g11', 'teach'];
-const UNI_GROUPS = ['it', 'econ', 'med', 'ped', 'law', 'eng', 'lang', 'soc', 'nat', 'agro', 'art', 'other', 'teach'];
+// fields of study (for the national board by field); a university student picks one of the university's own faculties
+const FIELDS = ['it', 'econ', 'med', 'ped', 'law', 'eng', 'lang', 'soc', 'nat', 'agro', 'art'];
+const UNI_GROUPS = FIELDS.concat(['other', 'teach']); // older field-only choices, still shown for players who picked them
 const WEEK_TTL = 60 * 86400;    // keep weekly data for 60 days
 const TZ_OFFSET_MIN = 5 * 60;   // Tashkent is UTC+5 all year
 
@@ -32,7 +34,8 @@ function loadDirectory(file) {
   const raw = JSON.parse(fs.readFileSync(file || path.join(__dirname, 'schools.json'), 'utf8'));
   const byId = new Map();
   for (const [id, name, d, k, o] of raw.list) byId.set(id, { id, name, d, kind: k, own: o });
-  return { raw, byId, regions: raw.regions, districts: raw.districts };
+  let fac = {}; try { fac = JSON.parse(fs.readFileSync(path.join(__dirname, 'faculties.json'), 'utf8')); } catch (e) { /* no list */ }
+  return { raw, byId, regions: raw.regions, districts: raw.districts, fac };
 }
 
 function makeLeague({ store, dir, now }) {
@@ -77,32 +80,45 @@ function makeLeague({ store, dir, now }) {
 
   // ---------- daily challenge ----------
   const strip = (q) => ({ q: q.q, choices: q.choices, kind: q.kind });
+  // Players can play as many rounds a day as they like; only their best round of the day counts for the team.
   async function playState(uid) {
-    const p = await store.get('p:' + dayOf(now()) + ':' + uid);
+    const day = dayOf(now());
+    const p = await store.get('p:' + day + ':' + uid);
     if (!p) return { status: 'new' };
     if (!p.done && now() > p.deadline) await finish(uid, p);
-    if (p.done) return { status: 'done', score: p.score, correct: p.correct, total: p.qs.length };
-    return { status: 'playing', i: p.i, total: p.qs.length, question: strip(p.qs[p.i]), deadline: p.deadline, score: p.score };
+    const best = Number(await store.get('best:' + day + ':' + uid)) || 0;
+    const base = { round: p.r || 1, best, total: p.qs.length, seconds: p.limit || TIME_LIMIT_SEC, now: now() };
+    if (p.done) return Object.assign(base, { status: 'done', score: p.score, correct: p.correct });
+    return Object.assign(base, { status: 'playing', i: p.i, question: strip(p.qs[p.i]), deadline: p.deadline, score: p.score });
   }
-  async function start(uid) {
+  async function start(uid, again) {
     const u = await getUser(uid); if (!u || !u.school) throw httpErr(400, 'pick a school first');
+    const sch = await school(u.school);
+    if (sch.kind !== 'u' && !u.group) throw httpErr(428, 'pick your class first');
     const day = dayOf(now()); const key = 'p:' + day + ':' + uid;
     let p = await store.get(key);
-    if (!p) {
-      const t = now();
-      const sch = await school(u.school);
-      p = { day, school: u.school, group: u.group || null, qs: makeSet(day, uid, sch && sch.kind === 'u' ? 'u' : 's'), i: 0, shownAt: t, startedAt: t, deadline: t + TIME_LIMIT_SEC * 1000, score: 0, correct: 0, log: [], done: false };
-      if (!(await store.add(key, p, 2 * 86400))) p = await store.get(key);
-      else await store.incr('cnt:plays:' + day);
+    if (p && !p.done && now() > p.deadline) { await finish(uid, p); p = await store.get(key); }
+    if (!p || (p.done && again)) {
+      // a round finished before this version had no 'best' saved: its score is already counted
+      if (p && p.done && !p.r && (await store.get('best:' + day + ':' + uid)) == null) await store.set('best:' + day + ':' + uid, p.score, 2 * 86400);
+      const t = now(); const r = p ? (p.r || 1) + 1 : 1;
+      const seenKey = 'seen:' + day + ':' + uid; const seen = (await store.get(seenKey)) || [];
+      const level = levelOf(sch.kind, u.group); const limit = timeLimitSec(sch.kind, u.group);
+      const qs = makeRound(day, uid + ':' + r, level, seen);
+      const np = { day, r, level, limit, school: u.school, group: u.group || null, qs, i: 0, shownAt: t, startedAt: t, deadline: t + limit * 1000, score: 0, correct: 0, log: [], done: false };
+      if (r === 1) { if (!(await store.add(key, np, 2 * 86400))) return playState(uid); await store.incr('cnt:plays:' + day); }
+      else { if (!(await store.add('lock:' + day + ':' + uid + ':' + r, 1, 3600))) return playState(uid); await store.set(key, np, 2 * 86400); }
+      await store.incr('cnt:rounds:' + day);
+      await store.set(seenKey, seen.concat(qs.filter((q) => q.id).map((q) => q.id)).slice(-600), 2 * 86400);
     }
     return playState(uid);
   }
   async function answer(uid, i, choice) {
     const day = dayOf(now()); const key = 'p:' + day + ':' + uid;
     const p = await store.get(key); if (!p) throw httpErr(400, 'not started');
-    if (p.done) return { done: true, score: p.score, correct: p.correct, total: p.qs.length };
+    if (p.done) return { done: true, score: p.score, correct: p.correct, total: p.qs.length, best: Number(await store.get('best:' + day + ':' + uid)) || 0 };
     const t = now();
-    if (t > p.deadline) { await finish(uid, p); return { done: true, timeUp: true, score: p.score, correct: p.correct, total: p.qs.length }; }
+    if (t > p.deadline) { const fin = await finish(uid, p); return Object.assign({ done: true, timeUp: true, score: p.score, correct: p.correct, total: p.qs.length }, fin); }
     if (Number(i) !== p.i) throw httpErr(409, 'wrong question');
     const q = p.qs[p.i]; const ms = t - p.shownAt; const right = Number(choice) === q.answer;
     const tooFast = right && ms < MIN_ANSWER_MS;
@@ -111,22 +127,26 @@ function makeLeague({ store, dir, now }) {
     p.log.push([p.i, Number(choice), ms, pts]);
     p.i++; p.shownAt = t;
     const res = { right, tooFast, points: pts, answer: q.answer, score: p.score };
-    if (p.i >= p.qs.length) { await finish(uid, p); return Object.assign(res, { done: true, correct: p.correct, total: p.qs.length }); }
+    if (p.i >= p.qs.length) { const fin = await finish(uid, p); return Object.assign(res, { done: true, correct: p.correct, total: p.qs.length }, fin); }
     await store.set(key, p, 2 * 86400);
     return Object.assign(res, { next: { i: p.i, question: strip(p.qs[p.i]) }, deadline: p.deadline });
   }
   async function finish(uid, p) {
-    if (p.done) return;
+    if (p.done) return {};
     p.done = true; p.finishedAt = now();
     const key = 'p:' + p.day + ':' + uid;
     await store.set(key, p, 2 * 86400);
+    const bestKey = 'best:' + p.day + ':' + uid;
+    const best = Number(await store.get(bestKey)) || 0;
     const u = await getUser(uid);
-    if (u) {
-      u.streak = u.lastDay === yesterday(p.day) ? (u.streak || 0) + 1 : 1;
-      u.lastDay = p.day; u.lastScore = p.score;
-      await saveUser(u);
+    if (u && u.lastDay !== p.day) { u.streak = u.lastDay === yesterday(p.day) ? (u.streak || 0) + 1 : 1; u.lastDay = p.day; }
+    if (u) { u.lastScore = Math.max(best, p.score); await saveUser(u); }
+    if (p.score > best) {
+      await store.set(bestKey, p.score, 2 * 86400);
+      await addPoints(uid, p.school, p.score - best, p.group); // only the improvement on today's best counts
+      return { best: p.score, newBest: true, gained: p.score - best };
     }
-    if (p.score > 0) await addPoints(uid, p.school, p.score, p.group);
+    return { best, newBest: false, gained: 0 };
   }
 
   // ---------- scores and rankings ----------
@@ -158,8 +178,14 @@ function makeLeague({ store, dir, now }) {
     else n = Number(await store.get('gn:' + base)) || 1;
     const rating = Math.round((sum / (n + GROUP_K)) * 10) / 10;
     await store.zadd('gb:' + per + ':' + s.id, rating, group);
-    if (s.kind === 'u' && group !== 'teach' && group !== 'other') await store.zadd('fb:' + per + ':' + group, rating, s.id);
-    if (isWeek && n === 1) for (const k of ['gsum:' + base, 'gn:' + base, 'gb:' + per + ':' + s.id, 'fb:' + per + ':' + group]) await store.expire(k, WEEK_TTL).catch(() => {});
+    const field = s.kind === 'u' ? await fieldOf(s.id, group) : null;
+    if (field) {
+      // a university's score in a field = its best faculty rating in that field
+      const fkey = 'fb:' + per + ':' + field; const cur = (await store.zscore(fkey, s.id)) || 0;
+      if (rating > cur) await store.zadd(fkey, rating, s.id);
+      await store.set('fg:' + per + ':' + field + ':' + s.id, group, isWeek ? WEEK_TTL : 400 * 86400);
+    }
+    if (isWeek && n === 1) for (const k of ['gsum:' + base, 'gn:' + base, 'gb:' + per + ':' + s.id].concat(field ? ['fb:' + per + ':' + field] : [])) await store.expire(k, WEEK_TTL).catch(() => {});
   }
   async function groupBoard(schoolId, periodName) {
     const per = periodKey(periodName); const rows = await store.zrange('gb:' + per + ':' + schoolId, 0, 30);
@@ -171,14 +197,26 @@ function makeLeague({ store, dir, now }) {
     }
     return out;
   }
+  // faculties: f<n> = n-th faculty in faculties.json, c<n> = one added by a student and approved, plus teach/other
+  let cfac = null;
+  async function customFac() { if (!cfac) cfac = (await store.get('cfac')) || {}; return cfac; }
+  async function facultiesOf(uniId) { const c = await customFac(); return { list: dir.fac[uniId] || [], custom: c[uniId] || [] }; }
+  async function fieldOf(uniId, group) {
+    if (FIELDS.includes(group)) return group; // older choice
+    const { list, custom } = await facultiesOf(uniId);
+    let m = /^f(\d+)$/.exec(group || ''); if (m && list[+m[1]]) return list[+m[1]][1];
+    m = /^c(\d+)$/.exec(group || ''); if (m && custom[+m[1]]) return custom[+m[1]][1];
+    return null;
+  }
   async function fieldTop(periodName, field, limit) {
-    if (!UNI_GROUPS.includes(field)) return { total: 0, rows: [] };
+    if (!FIELDS.includes(field)) return { total: 0, rows: [] };
     const per = periodKey(periodName); const key = 'fb:' + per + ':' + field;
     const rows = await store.zrange(key, 0, (limit || 50) - 1); await loadCustom();
     const out = [];
     for (let i = 0; i < rows.length; i++) {
       const s = dir.byId.get(rows[i][0]); if (!s) continue; const d = describe(s);
-      const n = await store.get('gn:' + per + ':' + s.id + ':' + field);
+      const g = (await store.get('fg:' + per + ':' + field + ':' + s.id)) || field;
+      const n = await store.get('gn:' + per + ':' + s.id + ':' + g);
       out.push({ rank: i + 1, id: s.id, name: s.name, district: d.district, region: d.region, rating: rows[i][1], players: Number(n) || 0 });
     }
     return { total: await store.zcard(key), rows: out };
@@ -186,8 +224,13 @@ function makeLeague({ store, dir, now }) {
   async function setGroup(uid, group, course) {
     const u = await getUser(uid); if (!u || !u.school) throw httpErr(400, 'pick a school first');
     const s = await school(u.school);
-    const allowed = s.kind === 'u' ? UNI_GROUPS : SCHOOL_GROUPS;
-    if (!allowed.includes(group)) throw httpErr(400, 'bad group');
+    let ok;
+    if (s.kind === 'u') {
+      const { list, custom } = await facultiesOf(s.id);
+      const m = /^([fc])(\d+)$/.exec(group);
+      ok = group === 'teach' || group === 'other' || (m && (m[1] === 'f' ? list : custom)[+m[2]] != null);
+    } else ok = SCHOOL_GROUPS.includes(group);
+    if (!ok) throw httpErr(400, 'bad group');
     u.group = group;
     u.course = s.kind === 'u' && group !== 'teach' && Number(course) >= 1 && Number(course) <= 6 ? Number(course) : null;
     await saveUser(u);
@@ -271,6 +314,21 @@ function makeLeague({ store, dir, now }) {
     await store.set('req:' + id, req); await store.set('reqby:' + uid, id);
     return req;
   }
+  // a university student whose faculty isn't listed asks for it to be added
+  async function requestFaculty(uid, { name, field }) {
+    const u = await getUser(uid); if (!u || !u.school) throw httpErr(400, 'no university');
+    const s = await school(u.school); if (s.kind !== 'u') throw httpErr(400, 'not a university');
+    name = String(name || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (name.length < 3) throw httpErr(400, 'name too short');
+    field = FIELDS.includes(field) ? field : 'soc';
+    const open = await store.get('reqby:' + uid);
+    if (open) { const old = await store.get('req:' + open); if (old && old.status === 'pending') throw httpErr(429, 'request pending'); }
+    const id = String(await store.incr('cnt:req'));
+    const req = { id, type: 'fac', uid: String(uid), uni: s.id, name, field, status: 'pending', at: now() };
+    await store.set('req:' + id, req); await store.set('reqby:' + uid, id);
+    if (!u.group) { u.group = 'other'; await saveUser(u); }
+    return req;
+  }
   async function pendingRequests() {
     const ks = await store.keys('req:'); const all = await store.getMany(ks);
     return all.filter((r) => r && r.status === 'pending').sort((a, b) => a.at - b.at);
@@ -278,7 +336,14 @@ function makeLeague({ store, dir, now }) {
   async function decide(reqId, ok) {
     const req = await store.get('req:' + reqId); if (!req || req.status !== 'pending') return null;
     req.status = ok ? 'approved' : 'rejected'; req.decidedAt = now();
-    if (ok) {
+    if (ok && req.type === 'fac') {
+      const c = await customFac(); c[req.uni] = c[req.uni] || [];
+      let idx = c[req.uni].findIndex((x) => x[0].toLowerCase() === req.name.toLowerCase());
+      if (idx < 0) { c[req.uni].push([req.name, req.field]); idx = c[req.uni].length - 1; await store.set('cfac', c); }
+      req.group = 'c' + idx;
+      const u = await getUser(req.uid);
+      if (u && u.school === req.uni) { u.group = req.group; await saveUser(u); }
+    } else if (ok) {
       await loadCustom();
       const s = { id: 'x' + req.id, name: req.name, d: req.d, kind: req.kind, own: 'n' };
       custom.push(s); dir.byId.set(s.id, s);
@@ -306,7 +371,7 @@ function makeLeague({ store, dir, now }) {
 
   return {
     dir, school, describe, loadCustom, getUser, saveUser, ensureUser, join, playState, start, answer, finish, addPoints,
-    rankInfo, top, members, groupBoard, fieldTop, setGroup, myRankInSchool, derby, requestSchool, pendingRequests, decide, myRequest, stats,
+    rankInfo, top, members, groupBoard, fieldTop, setGroup, facultiesOf, customFac, requestFaculty, myRankInSchool, derby, requestSchool, pendingRequests, decide, myRequest, stats,
     dayOf: () => dayOf(now()), weekOf: () => weekOf(now()), seasonOf: () => seasonOf(now()),
     custom: async () => (await loadCustom()).map((s) => [s.id, s.name, s.d, s.kind, s.own])
   };
@@ -315,4 +380,4 @@ function makeLeague({ store, dir, now }) {
 function cleanName(n) { return String(n || 'Player').replace(/[<>\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || 'Player'; }
 function httpErr(code, msg) { const e = new Error(msg); e.status = code; return e; }
 
-module.exports = { SCHOOL_GROUPS, UNI_GROUPS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };
+module.exports = { SCHOOL_GROUPS, UNI_GROUPS, FIELDS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };

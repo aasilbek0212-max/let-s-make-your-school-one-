@@ -1,92 +1,45 @@
-BILIM JANGI — how to launch it (about 25 minutes the first time)
+BILIMLAR JANGI — update 2 (real faculties, unlimited rounds, class timers, all-subject questions, stories)
 
-YOUR SAT APP IS SAFE
-This is a separate app. You make a NEW GitHub repository, a NEW Render service and (best) a NEW Upstash database.
-Never upload these files into sat-math-mock or snow-duel-game. Nothing here touches them.
+Your bot @Bilimlarjangi_bot runs from GitHub repo "let-s-make-your-school-one-", folder "upload these".
+Render deploys by itself after you commit (auto-deploy is on). SAT math mock and Snow Duel are not touched.
 
-What it is
-A Telegram bot with a game inside (a Telegram Mini App) for school pupils AND university students.
-- School pupils pick their school and class (1–11). University students pick their university, field of study and course.
-- Every day: 10 questions in 2 minutes. Pupils get school-level questions; students get harder ones
-  (quantitative reasoning, logic, English, general knowledge).
-- Schools compete with schools, universities with universities: by district/city, region and all of Uzbekistan,
-  weekly and for the school year. Inside: classes compete in a school, faculties compete in a university, and each
-  field of study has a national ranking of universities (for example, the best IT faculty in the country).
-- Teachers can join too. Uzbek and Russian.
+PART 1: Upload the 10 changed files (3 minutes)
+1. Unzip this file. Open its folder "upload these" (10 files).
+2. On github.com open your repo let-s-make-your-school-one-, then click the folder "upload these".
+3. Inside that folder click "Add file" → "Upload files".
+4. Drag all 10 files in. Files with the same name are replaced; 2 are new (bank.json, faculties.json).
+5. Click "Commit changes".
+6. On render.com → service "bilim jangi" → Logs: wait for "Bot ready: @Bilimlarjangi_bot" (2–3 minutes).
+   If it doesn't start by itself: "Manual Deploy" → "Deploy latest commit".
 
+PART 2: Profile photo (1 minute)
+1. Open @BotFather → send /setuserpic → pick @Bilimlarjangi_bot.
+2. Send the picture images/bot-profile-photo-640.png (send it as a photo).
 
-PART 1: Make the bot in Telegram (5 minutes)
-1. Open @BotFather and send /newbot.
-2. Name: Bilim jangi   (change later with /setname if you pick another name)
-3. Username: must end in "bot". Ideas: BilimJangiBot, BilimJangiUzBot, BilimJangi_bot.
-4. BotFather sends a token (a long line like 123456:ABC...). Keep it secret; you paste it into Render in Part 4.
-5. Turn on invite cards: send /setinline, pick your bot, and send this placeholder text:
-   Jamoani chaqirish
+PART 3: Test
+1. Open the bot → 🏆 → if you're a school pupil you'll be asked your class first; university students pick their real faculty.
+2. Play a round, then press "Yana o'ynash" to play again. Only your best round of the day goes to your team.
+3. After a round try "Telegram story" and "Instagram story".
 
+What changed
+- Universities: students now pick their university's real faculties (in English), not a general list.
+  Found for 182 of 240 universities (86 of 129 private) from the universities' own sites or education portals.
+  The full list with sources is in university-faculties.csv. Where a university isn't covered yet, students tap
+  "+ Fakultetim ro'yxatda yo'q", type the faculty, and you approve it with one tap in Telegram (/pending shows them).
+  Students who earlier picked a general field (like "IT") are asked to pick their real faculty.
+- Unlimited play: press "Yana o'ynash" any time. Each round has new questions. The team gets the day's best round
+  (only the improvement is added), so nobody can win by repeating 50 times.
+- Timer: classes 1–5 get 108 seconds, class 6 and up and universities 60 seconds.
+- Questions by class level: classes 1–4, 5–7, 8–9, 10–11 and university each get their own level.
+  920 new questions in geography, history, literature, sport, science, languages, arts and culture, technology and space,
+  plus fresh maths every round.
+- Stories: after a round, "Telegram story" posts a result picture to Telegram stories (needs a recent Telegram app),
+  "Instagram story" saves the picture and opens Instagram so you can add it.
+- New logo in the app and on share pictures.
 
-PART 2: A new free database (5 minutes, recommended)
-A separate database keeps this game completely apart from SAT math mock and Snow Duel.
-1. Go to console.upstash.com (sign in the same way as before).
-2. "Create Database" → Name: bilim-jangi → Type: Redis → Region: Frankfurt (eu-central-1) → Free plan → Create.
-3. Open it, find "REST API", and copy UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.
-(If you'd rather reuse the snow-duel database: it is safe too. This app only reads and writes keys starting "sl:",
- the SAT app uses "sat:" and Snow Duel uses "sd:". The tests check that every database command stays inside "sl:".
- Note that the free plan's daily request limit is then shared by all three apps.)
-
-
-PART 3: A NEW GitHub repository (3 minutes)
-1. On github.com click "New" (green button) to create a NEW repository. Name: bilim-jangi. Choose PUBLIC. Create it.
-   Do NOT open sat-math-mock for this.
-2. In the new, empty repository click "uploading an existing file".
-3. Unzip this file, open the folder "upload these" (12 files) and drag ALL 12 files into the page.
-4. Click "Commit changes".
-
-
-PART 4: A NEW Render service (7 minutes)
-1. On render.com click "New" → "Web Service" → "Public Git Repository". (Don't open your existing services.)
-2. Paste the NEW repo address, e.g. https://github.com/aasilbek0212-max/bilim-jangi , click Connect.
-3. Settings:
-   Name: bilim-jangi           Region: Frankfurt
-   Build Command: npm install   Start Command: node server.js
-   Instance type: Free
-4. Environment Variables:
-   TELEGRAM_BOT_TOKEN       = the token from BotFather
-   OWNER_ID                 = your Telegram user id (the same number as in Snow Duel; or ask @userinfobot)
-   UPSTASH_REDIS_REST_URL   = from Part 2
-   UPSTASH_REDIS_REST_TOKEN = from Part 2
-   ADMIN_KEY                = any long password you make up
-5. Click "Deploy Web Service". When the log says "Bot ready: @YourBot", it's live.
-   The bot sets its own webhook and its "🏆" menu button.
-
-
-PART 5: Test it (3 minutes)
-1. Open your bot → Start → "🏆 O'ynash". Pick a school (or a university), then your class (or field and course).
-2. Play today's 10 questions.
-3. Send /stats in the bot (only you see it).
-4. Try "Maktabim yoki universitetim ro'yxatda yo'q": you get a message with ✅ / ❌ buttons. /pending shows them again,
-   and https://YOUR-ADDRESS.onrender.com/admin?key=YOUR_ADMIN_KEY lists them too.
-
-
-Changing the name
-On Render → bilim-jangi → Environment, add APP_NAME_UZ and APP_NAME_RU (for example "Dargohing nechanchi?"),
-then "Save, rebuild, and deploy". No code change needed. Also change the bot's name in BotFather with /setname.
-
-
-OPTIONAL: daily 18:00 reminder
-1. In the NEW bilim-jangi repo: "Add file" → "Create new file", name it exactly .github/workflows/daily-reminder.yml
-2. Paste the contents of "optional - daily reminder/daily-reminder.yml" and commit.
-3. Repo "Settings" → "Secrets and variables" → "Actions" → "New repository secret":
-   LEAGUE_URL = https://YOUR-ADDRESS.onrender.com      LEAGUE_KEY = the same value as ADMIN_KEY
-It wakes the server once a day, so it doesn't use up your free hours. Players can turn it off with /remind.
-
-
-Things to know
-- Free Render plan: the server sleeps after 15 minutes with no players and takes 30–50 seconds to wake on the first open.
-  Your SAT app already uses the free hours to stay awake, so don't keep this one awake too. The $7 plan removes the wait.
-- Rating: points ÷ (players + 10) for schools and universities, points ÷ (players + 3) for classes and faculties.
-  More players always helps, but a big school can't win by size alone.
-- Fair play: one Telegram account per school (one change allowed), answers under 0.8 s don't count, everyone gets their
-  own numbers and order.
-- Kids' safety: only first names show; no chat between players; no photos.
-- Weekly rankings restart every Monday 00:00 Tashkent time; the season runs September to August.
-- Updating later: upload changed files to the bilim-jangi repo, then on Render "Manual Deploy" → "Deploy latest commit".
+Images (in "images")
+- bot-profile-photo-640.png / -1024.png: the bot's profile photo
+- bilimlar-jangi-4k-landscape.png (3840×2160): promo picture
+- bilimlar-jangi-4k-portrait-promo.png and bilimlar-jangi-4k-wallpaper.png (2160×3840): story-size promo and phone wallpaper
+- app screens (1290×2796): the main screens at full iPhone resolution
+- story-example-1080x1920.png: what a shared story looks like

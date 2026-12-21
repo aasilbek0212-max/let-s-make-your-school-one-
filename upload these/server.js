@@ -40,15 +40,16 @@ function createApp(env, opts) {
   asset('index.html', 'text/html; charset=utf-8', (s) => s.replace('__APP_NAME_UZ__', escHtml(texts.NAME.uz)).replace('__APP_NAME_RU__', escHtml(texts.NAME.ru)));
   asset('texts.js', 'application/javascript; charset=utf-8', (s) => s.replace(/const NAME = \{[^}]*\};/, () => 'const NAME = ' + JSON.stringify(texts.NAME) + ';'));
   asset('schools.json', 'application/json; charset=utf-8');
+  asset('faculties.json', 'application/json; charset=utf-8');
   asset('icon.svg', 'image/svg+xml');
   files['/'] = files['/index.html'];
 
   // share cards the app makes (kept 30 minutes in memory, so Telegram can download or post them)
   const cards = new Map();
-  function putCard(buf) {
+  function putCard(buf, ext) {
     for (const [k, v] of cards) if (v.at < Date.now() - 30 * 60000) cards.delete(k);
     while (cards.size > 200) cards.delete(cards.keys().next().value);
-    const id = crypto.randomBytes(9).toString('base64url'); cards.set(id, { buf, at: Date.now() }); return id;
+    const id = crypto.randomBytes(9).toString('base64url'); cards.set(id, { buf, ext, at: Date.now() }); return id;
   }
 
   function send(res, code, body, headers) {
@@ -90,7 +91,7 @@ function createApp(env, opts) {
   }
 
   async function api(req, res, p) {
-    if (p === '/api/custom' && req.method === 'GET') return send(res, 200, { list: await league.custom() }, { 'Cache-Control': 'public, max-age=120' });
+    if (p === '/api/custom' && req.method === 'GET') return send(res, 200, { list: await league.custom(), fac: await league.customFac() }, { 'Cache-Control': 'public, max-age=60' });
     if (req.method !== 'POST') throw httpErr(405, 'POST only');
     const { u } = await player(req);
     const body = p === '/api/card' ? null : await json(req);
@@ -99,13 +100,13 @@ function createApp(env, opts) {
       case '/api/lang': u.lang = body.lang === 'ru' ? 'ru' : 'uz'; await league.saveUser(u); return send(res, 200, { ok: true });
       case '/api/join': await league.join(u.id, String(body.school || '')); return send(res, 200, await me(await league.getUser(u.id)));
       case '/api/request': {
-        const r = await league.requestSchool(u.id, body);
+        const r = body.type === 'fac' ? await league.requestFaculty(u.id, body) : await league.requestSchool(u.id, body);
         if (bot) bot.notifyOwners(r).catch(() => {});
         return send(res, 200, { ok: true, request: r });
       }
       case '/api/group': await league.setGroup(u.id, String(body.group || ''), body.course); return send(res, 200, await me(await league.getUser(u.id)));
       case '/api/fieldrank': return send(res, 200, await league.fieldTop(body.period, String(body.field || ''), 50));
-      case '/api/play/start': return send(res, 200, await league.start(u.id));
+      case '/api/play/start': return send(res, 200, await league.start(u.id, !!body.again));
       case '/api/play/answer': return send(res, 200, await league.answer(u.id, body.i, body.c));
       case '/api/rank': return send(res, 200, await league.top({ period: body.period, kind: body.kind, scope: body.scope, idx: body.idx, limit: 50 }));
       case '/api/team': {
@@ -114,11 +115,11 @@ function createApp(env, opts) {
       }
       case '/api/card': {
         const b = await readBody(req, 1.5 * 1024 * 1024);
-        const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(b.toString('utf8'));
-        if (!m) throw httpErr(400, 'png only');
-        const buf = Buffer.from(m[1], 'base64');
-        if (buf.slice(0, 8).toString('hex') !== '89504e470d0a1a0a') throw httpErr(400, 'png only');
-        return send(res, 200, { url: publicUrl + '/card/' + putCard(buf) + '.png' });
+        const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(b.toString('utf8'));
+        if (!m) throw httpErr(400, 'png or jpeg only');
+        const buf = Buffer.from(m[2], 'base64'); const isPng = buf.slice(0, 8).toString('hex') === '89504e470d0a1a0a', isJpg = buf.slice(0, 3).toString('hex') === 'ffd8ff';
+        if (!isPng && !isJpg) throw httpErr(400, 'png or jpeg only');
+        return send(res, 200, { url: publicUrl + '/card/' + putCard(buf, isPng ? 'png' : 'jpg') + (isPng ? '.png' : '.jpg') });
       }
     }
     throw httpErr(404, 'not found');
@@ -133,7 +134,7 @@ function createApp(env, opts) {
       return send(res, 200, { ok: !!r });
     }
     const [st, pend] = [await league.stats(), await league.pendingRequests()];
-    const rows = pend.map((r) => { const d = dir.districts[r.d] || [0, '']; return `<tr><td>${escHtml(r.name)}</td><td>${r.kind === 'u' ? 'Universitet' : 'Maktab'}</td><td>${escHtml(dir.regions[d[0]])}, ${escHtml(d[1])}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; }).join('') || '<tr><td colspan="4">No pending requests</td></tr>';
+    const rows = await Promise.all(pend.map(async (r) => { if (r.type === 'fac') { const un = await league.school(r.uni); return `<tr><td>${escHtml(r.name)}</td><td>Faculty (${escHtml(r.field)})</td><td>${escHtml(un ? un.name : r.uni)}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; } const d = dir.districts[r.d] || [0, '']; return `<tr><td>${escHtml(r.name)}</td><td>${r.kind === 'u' ? 'Universitet' : 'Maktab'}</td><td>${escHtml(dir.regions[d[0]])}, ${escHtml(d[1])}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; })).then((x) => x.join('')) || '<tr><td colspan="4">No pending requests</td></tr>';
     const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin</title>
 <style>body{font:15px system-ui;margin:20px;max-width:900px}td,th{border-bottom:1px solid #ddd;padding:8px;text-align:left}table{border-collapse:collapse;width:100%}button{font-size:18px}</style>
 <h2>${escHtml(texts.NAME.uz)} — admin</h2>
@@ -161,8 +162,8 @@ function createApp(env, opts) {
         return send(res, 200, { ok: true });
       }
       if (p === '/admin') return await admin(req, res, url);
-      const cm = /^\/card\/([\w-]+)\.png$/.exec(p);
-      if (cm) { const c = cards.get(cm[1]); return c ? send(res, 200, c.buf, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=1800' }) : send(res, 404, 'gone'); }
+      const cm = /^\/card\/([\w-]+)\.(png|jpg)$/.exec(p);
+      if (cm) { const c = cards.get(cm[1]); return c ? send(res, 200, c.buf, { 'Content-Type': c.ext === 'jpg' ? 'image/jpeg' : 'image/png', 'Cache-Control': 'public, max-age=1800' }) : send(res, 404, 'gone'); }
       const f = files[p];
       if (f && req.method === 'GET') {
         if (req.headers['if-none-match'] === f.etag) return send(res, 304, '');

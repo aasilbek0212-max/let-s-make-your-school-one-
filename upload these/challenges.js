@@ -101,6 +101,29 @@ const makers = {
     return { q: { uz: f.uz[0], ru: f.ru[0] }, choices: order.map((j) => ({ uz: f.uz[1 + j], ru: f.ru[1 + j] })), answer: order.indexOf(0) };
   },
 
+  // ----- classes 1-4 -----
+  arithA(r) {
+    const k = int(r, 0, 2); let a, b, ans, sym;
+    if (k === 0) { a = int(r, 5, 60); b = int(r, 3, 39); ans = a + b; sym = '+'; }
+    else if (k === 1) { a = int(r, 20, 99); b = int(r, 3, a - 5); ans = a - b; sym = '−'; }
+    else { a = int(r, 2, 5); b = int(r, 2, 10); ans = a * b; sym = '×'; }
+    return { q: same(`${a} ${sym} ${b} = ?`), ...numChoices(r, ans, 3) };
+  },
+  seqA(r) {
+    const st = int(r, 1, 10), d = pick(r, [2, 3, 5, 10]); const seq = [0, 1, 2, 3].map((i) => st + i * d);
+    return { q: { uz: `Keyingi son qaysi? ${seq.join(', ')}, ?`, ru: `Какое число следующее? ${seq.join(', ')}, ?` }, ...numChoices(r, st + 4 * d, 3) };
+  },
+  clockA(r) {
+    const h = int(r, 1, 8), add = int(r, 1, 4), ans = h + add;
+    const opts = shuffle(r, [ans, ans + 1, ans - 1, ans + 2].map((x) => x + ':00'));
+    return { q: { uz: `Soat ${h}:00. ${add} soatdan keyin soat necha bo'ladi?`, ru: `Сейчас ${h}:00. Сколько будет через ${add} ч?` }, choices: opts.map(same), answer: opts.indexOf(ans + ':00') };
+  },
+  compareA(r) {
+    const set = new Set(); while (set.size < 4) set.add(int(r, 10, 99));
+    const arr = shuffle(r, [...set]); const big = r() < 0.5; const ans = big ? Math.max(...arr) : Math.min(...arr);
+    return { q: { uz: big ? 'Qaysi son eng katta?' : 'Qaysi son eng kichik?', ru: big ? 'Какое число самое большое?' : 'Какое число самое маленькое?' }, choices: arr.map((v) => same(String(v))), answer: arr.indexOf(ans) };
+  },
+
   // ----- university track -----
   english(r, used) { return fromBank(r, used, UNI.ENGLISH, 'e'); },
   factU(r, used) { return fromBank(r, used, UNI.FACTS_U, 'u'); },
@@ -275,4 +298,48 @@ function pointsFor(ms) {
   return 10 + Math.max(0, Math.min(5, Math.round(5 - (sec - 2) * 0.5)));
 }
 
-module.exports = { makeSet, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, FACTS, makers, rngFrom };
+// ---------- rounds by class level (all subjects) ----------
+// levels: A = classes 1-4, B = 5-7, C = 8-9, D = 10-11 (and school teachers), U = university
+const BANK = require('./bank.json'); // { subject: [[level, uz[5], ru[5]]] }, right answer first
+const POOL = { A: {}, B: {}, C: {}, D: {}, U: {} };
+function addPool(lv, subj, id, uz, ru) { (POOL[lv][subj] = POOL[lv][subj] || []).push({ id, uz, ru }); }
+for (const subj of Object.keys(BANK)) BANK[subj].forEach(([lv, uz, ru], i) => addPool(lv, subj, subj + ':' + i, uz, ru));
+FACTS.forEach((f, i) => { addPool('A', 'gen', 'gen:' + i, f.uz, f.ru); addPool('B', 'gen', 'gen:' + i, f.uz, f.ru); });
+UNI.ENGLISH.forEach((f, i) => addPool('U', 'eng', 'ue:' + i, f.uz, f.ru));
+UNI.FACTS_U.forEach((f, i) => addPool('U', 'gen', 'uf:' + i, f.uz, f.ru));
+UNI.LOGIC.forEach((f, i) => addPool('U', 'logic', 'ul:' + i, f.uz, f.ru));
+const MATH = {
+  A: ['arithA', 'arithA', 'seqA', 'clockA', 'compareA'],
+  B: ['arith', 'missing', 'sequence', 'clock', 'odd', 'shop', 'compare'],
+  C: ['percent', 'missing', 'sequence', 'compare', 'odd', 'shop', 'quant'],
+  D: ['quant', 'logic', 'sequence', 'percent', 'missing'],
+  U: ['quant', 'logic', 'quant', 'logic', 'sequence']
+};
+const MATH_PER_ROUND = 3;
+function levelOf(kind, group) {
+  if (kind === 'u') return 'U';
+  const m = /^g(\d+)$/.exec(group || ''); if (!m) return group === 'teach' ? 'D' : 'B';
+  const g = Number(m[1]); return g <= 4 ? 'A' : g <= 7 ? 'B' : g <= 9 ? 'C' : 'D';
+}
+// classes 1-5 get 108 seconds, everyone else 60
+function timeLimitSec(kind, group) { const m = /^g(\d+)$/.exec(group || ''); return kind !== 'u' && m && Number(m[1]) <= 5 ? 108 : 60; }
+// one round: 3 maths questions made fresh + 7 from the subject banks, skipping questions in `exclude` (already seen today)
+function makeRound(day, seed, level, exclude) {
+  level = POOL[level] ? level : 'B'; exclude = new Set(exclude || []);
+  const r = rngFrom(day + '|' + seed + '|' + level); const used = new Set(); const out = [];
+  for (const kind of shuffle(r, MATH[level]).slice(0, MATH_PER_ROUND)) out.push({ kind, ...makers[kind](r, used) });
+  const pool = POOL[level]; let subjects = shuffle(r, Object.keys(pool));
+  if (level === 'U') subjects = shuffle(r, subjects.concat(['eng', 'gen', 'logic'])); // more of the university banks
+  let si = 0, guard = 0;
+  while (out.length < QUESTIONS_PER_DAY && guard++ < 200) {
+    const subj = subjects[si++ % subjects.length];
+    const left = (pool[subj] || []).filter((q) => !exclude.has(q.id));
+    const list = left.length ? left : pool[subj] || []; if (!list.length) continue;
+    const q = list[Math.floor(r() * list.length)]; if (out.some((o) => o.id === q.id)) continue;
+    const order = shuffle(r, [0, 1, 2, 3]);
+    out.push({ kind: 'bank', subj, id: q.id, q: { uz: q.uz[0], ru: q.ru[0] }, choices: order.map((j) => ({ uz: q.uz[1 + j], ru: q.ru[1 + j] })), answer: order.indexOf(0) });
+  }
+  return shuffle(r, out);
+}
+
+module.exports = { makeRound, levelOf, timeLimitSec, POOL, makeSet, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, FACTS, makers, rngFrom };

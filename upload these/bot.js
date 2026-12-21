@@ -133,7 +133,10 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
   async function notifyOwners(req, onlyChat) {
     const d = league.dir.districts[req.d] || [0, ''];
     const u = await league.getUser(req.uid);
-    const text = t('uz', 'newSchoolOwner', { name: esc(req.name), kind: req.kind === 'u' ? 'Universitet' : 'Maktab', region: esc(league.dir.regions[d[0]]), district: esc(d[1]), who: esc((u && u.name) || '') + ' (id ' + req.uid + ')' });
+    const uni = req.type === 'fac' ? await league.school(req.uni) : null;
+    const text = req.type === 'fac'
+      ? `🆕 Faculty request\n\n<b>${esc(req.name)}</b>\nUniversity: ${esc(uni ? uni.name : req.uni)}\nField: ${esc(req.field)}\nFrom: ${esc((u && u.name) || '')} (id ${req.uid})`
+      : t('uz', 'newSchoolOwner', { name: esc(req.name), kind: req.kind === 'u' ? 'Universitet' : 'Maktab', region: esc(league.dir.regions[d[0]]), district: esc(d[1]), who: esc((u && u.name) || '') + ' (id ' + req.uid + ')' });
     const markup = { inline_keyboard: [[{ text: t('uz', 'approve'), callback_data: 'ap:' + req.id }, { text: t('uz', 'reject'), callback_data: 'rj:' + req.id }]] };
     const targets = onlyChat ? [onlyChat] : [...owners];
     for (const id of targets) await send(id, text, { reply_markup: markup }).catch((e) => console.warn('owner notify:', e.message));
@@ -142,7 +145,7 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
 
   async function tellRequester(req) {
     const u = await league.getUser(req.uid); if (!u) return;
-    await send(u.id, t(u.lang, req.status === 'approved' ? 'approved' : 'rejected', { name: esc(req.name) }), req.status === 'approved' ? { reply_markup: playButton(u.lang) } : {}).catch(() => {});
+    await send(u.id, t(u.lang, req.status === 'approved' ? (req.type === 'fac' ? 'facApproved' : 'approved') : (req.type === 'fac' ? 'facRejected' : 'rejected'), { name: esc(req.name) }), req.status === 'approved' ? { reply_markup: playButton(u.lang) } : {}).catch(() => {});
   }
   bot.tellRequester = tellRequester;
 

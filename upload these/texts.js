@@ -3,7 +3,7 @@
    set APP_NAME_UZ and APP_NAME_RU on Render (Environment). */
 (function (root) {
   'use strict';
-  const NAME = { uz: 'Bilim jangi', ru: 'Битва знаний' };
+  const NAME = { uz: 'Bilimlar jangi', ru: 'Битва знаний' };
 
   const T = {
     uz: {
@@ -14,7 +14,7 @@
       startWithSchool: "Seni <b>{school}</b> jamoasiga taklif qilishdi! Pastdagi tugmani bosib qo'shil va jamoang uchun o'yna.",
       openApp: "🏆 O'ynash",
       openAppShort: 'Ochish',
-      help: "<b>Qanday ishlaydi</b>\n1. O'z maktabing yoki universitetingni, keyin sinfing yoki fakultetingni tanla.\n2. Har kuni 10 ta savolga 2 daqiqada javob ber (talabalarga alohida, qiyinroq savollar).\n3. Ballaring jamoangga qo'shiladi va reyting o'zgaradi.\n4. Sinfdosh va kursdoshlaringni chaqir: qancha ko'p o'ynasa, jamoa reytingi shuncha baland.\n\n/start — o'yinni ochish\n/lang — tilni o'zgartirish\n/remind — kunlik eslatmani yoqish/o'chirish",
+      help: "<b>Qanday ishlaydi</b>\n1. O'z maktabing yoki universitetingni, keyin sinfing yoki fakultetingni tanla.\n2. 10 ta savolga javob ber: 1–5-sinflar 108 soniya, qolganlar 60 soniya. Savollar sinfingga mos (talabalarga eng qiyini). Xohlagancha qayta o'ynash mumkin, jamoaga kunning eng yaxshi natijasi o'tadi.\n3. Ballaring jamoangga qo'shiladi va reyting o'zgaradi.\n4. Sinfdosh va kursdoshlaringni chaqir: qancha ko'p o'ynasa, jamoa reytingi shuncha baland.\n\n/start — o'yinni ochish\n/lang — tilni o'zgartirish\n/remind — kunlik eslatmani yoqish/o'chirish",
       remindOn: "Har kuni soat 18:00 da (Toshkent vaqti) eslataman, agar o'ynamagan bo'lsang. O'chirish uchun /remind.",
       remindOff: "Kunlik eslatma o'chirildi. Qayta yoqish uchun /remind.",
       remindText: "⏰ Bugungi savollar seni kutmoqda! {school} uchun 2 daqiqa ajrat.",
@@ -49,7 +49,7 @@
       tabPlay: 'O\'yin', tabRank: 'Reyting', tabTeam: 'Jamoa',
       today: 'Bugungi sinov', playNow: 'Boshlash ▶', playedToday: 'Bugun o\'ynading! Ertaga yangi savollar.',
       todayScore: 'Bugungi ball', streak: 'Ketma-ket kunlar', yourTotal: 'Mavsumdagi balling',
-      rules: "10 ta savol · 2 daqiqa · to'g'ri javob 10 ball + tezlik uchun 5 gacha",
+      rules: "10 ta savol · {s} soniya · to'g'ri javob 10 ball + tezlik uchun 5 gacha",
       rulesU: "Talabalar savollari: mantiq, hisob-kitob, ingliz tili, umumiy bilim",
       question: 'Savol {n}/{total}', timeLeft: '{s} s',
       correct: 'To\'g\'ri! +{p}', wrong: 'Noto\'g\'ri', tooFast: 'Juda tez — hisoblanmadi',
@@ -75,6 +75,19 @@
       cardBeat: '{n} ta jamoadan oldinda',
       kindSchool: 'Maktab', kindUni: 'Universitet',
       days: ['Yak', 'Du', 'Se', 'Chor', 'Pay', 'Ju', 'Sha'],
+      facApproved: "✅ \"{name}\" fakulteti qo'shildi va sen unga o'tding! O'ynash uchun /start.",
+      facRejected: "\"{name}\" fakulteti qo'shilmadi. Ro'yxatdan tanlang yoki nomini to'g'rilab qayta yuboring.",
+      playAgain: "Yana o'ynash 🔁", bestToday: 'Bugungi eng yaxshi natija', roundN: '{n}-urinish', newBest: 'Yangi rekord! +{p} jamoaga',
+      onlyBest: "Xohlagancha o'ynash mumkin. Jamoaga kunning eng yaxshi natijasi hisoblanadi.",
+      storyTg: 'Telegram story', storyIg: 'Instagram story', storyMaking: 'Rasm tayyorlanmoqda…',
+      storySaved: "Rasm saqlandi. Instagram'ni oching va uni story'ga qo'shing.",
+      storyNoTg: "Telegram'ingiz story joylashni qo'llamaydi. Rasmni saqlab, qo'lda joylang.",
+      storyText: '{school} uchun o\'ynayapman! Sen ham qo\'shil: {link}',
+      cardToday: 'Bugungi natijam', cardPoints: 'ball', cardJoin: "Sen ham o'yna:",
+      facultyTitle: 'Fakultetingni tanla', facultyNone: "Bu universitet fakultetlari hali ro'yxatda yo'q. O'zingnikini qo'sh.",
+      addFaculty: "+ Fakultetim ro'yxatda yo'q", addFacultyName: 'Fakultet nomi (masalan: Faculty of Business)', fieldLabel: "Yo'nalish",
+      facPending: "Fakultet so'rovi tekshirilmoqda: {name}", facSent: "Rahmat! Fakultet tekshirilgach qo'shiladi, sizga xabar beramiz.",
+      pickFacultyNow: 'Fakultetingni tanla — fakultetlar bellashuvi uchun.',
       mates_s: 'Sinfdoshlarni', mates_u: 'Kursdoshlarni', matesLower_s: 'sinfdoshlarni', matesLower_u: 'kursdoshlarni', mateWord_s: 'sinfdosh', mateWord_u: 'kursdosh',
       groupTitle_s: 'Nechanchi sinfda o\'qiysan?', groupTitle_u: 'Qaysi yo\'nalishda o\'qiysan?', course: 'Kurs', save: 'Saqlash',
       groupWhy_s: 'Maktab ichida sinflar ham bellashadi.', groupWhy_u: 'Universitet ichida fakultetlar bellashadi, yo\'nalishing bo\'yicha butun O\'zbekiston reytingi ham bor.',
@@ -91,7 +104,7 @@
       startWithSchool: 'Тебя пригласили в команду <b>{school}</b>! Нажми кнопку ниже, присоединяйся и играй за свою команду.',
       openApp: '🏆 Играть',
       openAppShort: 'Открыть',
-      help: '<b>Как это работает</b>\n1. Выбери свою школу или университет, затем класс или факультет.\n2. Каждый день отвечай на 10 вопросов за 2 минуты (у студентов свои, более сложные).\n3. Твои очки идут команде, и рейтинг меняется.\n4. Зови одноклассников и однокурсников: чем больше играет, тем выше рейтинг команды.\n\n/start — открыть игру\n/lang — сменить язык\n/remind — включить/выключить ежедневное напоминание',
+      help: '<b>Как это работает</b>\n1. Выбери свою школу или университет, затем класс или факультет.\n2. Отвечай на 10 вопросов: 1–5 классы — 108 секунд, остальные — 60. Вопросы по уровню твоего класса (у студентов самые сложные). Играть можно сколько угодно, команде идёт лучший результат дня.\n3. Твои очки идут команде, и рейтинг меняется.\n4. Зови одноклассников и однокурсников: чем больше играет, тем выше рейтинг команды.\n\n/start — открыть игру\n/lang — сменить язык\n/remind — включить/выключить ежедневное напоминание',
       remindOn: 'Буду напоминать каждый день в 18:00 (по Ташкенту), если ты ещё не сыграл. Выключить: /remind.',
       remindOff: 'Ежедневное напоминание выключено. Включить снова: /remind.',
       remindText: '⏰ Сегодняшние вопросы ждут тебя! Удели 2 минуты команде {school}.',
@@ -125,7 +138,7 @@
       tabPlay: 'Игра', tabRank: 'Рейтинг', tabTeam: 'Команда',
       today: 'Испытание дня', playNow: 'Начать ▶', playedToday: 'Сегодня ты уже сыграл! Завтра новые вопросы.',
       todayScore: 'Очки за сегодня', streak: 'Дней подряд', yourTotal: 'Твои очки за сезон',
-      rules: '10 вопросов · 2 минуты · правильный ответ 10 очков + до 5 за скорость',
+      rules: '10 вопросов · {s} секунд · правильный ответ 10 очков + до 5 за скорость',
       rulesU: 'Вопросы для студентов: логика, расчёты, английский, эрудиция',
       question: 'Вопрос {n}/{total}', timeLeft: '{s} с',
       correct: 'Верно! +{p}', wrong: 'Неверно', tooFast: 'Слишком быстро — не засчитано',
@@ -151,6 +164,19 @@
       cardBeat: 'впереди {n} команд',
       kindSchool: 'Школа', kindUni: 'Университет',
       days: ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'],
+      facApproved: '✅ Факультет «{name}» добавлен, и ты в нём! Играть: /start.',
+      facRejected: 'Факультет «{name}» не добавлен. Выбери из списка или исправь название и отправь снова.',
+      playAgain: 'Сыграть ещё 🔁', bestToday: 'Лучший результат дня', roundN: 'Попытка {n}', newBest: 'Новый рекорд! +{p} команде',
+      onlyBest: 'Играть можно сколько угодно. Команде засчитывается лучший результат дня.',
+      storyTg: 'Telegram story', storyIg: 'Instagram story', storyMaking: 'Готовим картинку…',
+      storySaved: 'Картинка сохранена. Откройте Instagram и добавьте её в сторис.',
+      storyNoTg: 'Ваш Telegram не поддерживает публикацию сторис отсюда. Сохраните картинку и опубликуйте вручную.',
+      storyText: 'Играю за {school}! Присоединяйся: {link}',
+      cardToday: 'Мой результат сегодня', cardPoints: 'очков', cardJoin: 'Играй и ты:',
+      facultyTitle: 'Выбери свой факультет', facultyNone: 'Факультетов этого вуза пока нет в списке. Добавь свой.',
+      addFaculty: '+ Моего факультета нет в списке', addFacultyName: 'Название факультета (например: Faculty of Business)', fieldLabel: 'Направление',
+      facPending: 'Запрос на факультет проверяется: {name}', facSent: 'Спасибо! Факультет добавят после проверки, мы сообщим.',
+      pickFacultyNow: 'Выбери факультет — для битвы факультетов.',
       mates_s: 'одноклассников', mates_u: 'однокурсников', matesLower_s: 'одноклассников', matesLower_u: 'однокурсников', mateWord_s: 'одноклассников', mateWord_u: 'однокурсников',
       groupTitle_s: 'В каком ты классе?', groupTitle_u: 'На каком направлении ты учишься?', course: 'Курс', save: 'Сохранить',
       groupWhy_s: 'Внутри школы соревнуются и классы.', groupWhy_u: 'Внутри вуза соревнуются факультеты, а по твоему направлению есть рейтинг вузов всей страны.',
@@ -173,8 +199,9 @@
       NAME: app, REGIONS_RU, T,
       t(lang, key, vars) { const L = T[lang] || T.uz; const v = L[key] != null ? L[key] : T.uz[key]; return fill(v, Object.assign({ app: app[lang] || app.uz }, vars)); },
       region(lang, r) { return lang === 'ru' ? (REGIONS_RU[r] || r) : r; },
-      group(lang, g, course) {
+      group(lang, g, course, facName) {
         const L = T[lang] || T.uz; if (!g) return '';
+        if (facName) return course ? facName + ', ' + fill(L.courseN, { n: course }) : facName;
         if (/^g\d+$/.test(g)) return fill(L.grade, { n: g.slice(1) });
         const f = (L.fields && L.fields[g]) || g;
         return course ? f + ', ' + fill(L.courseN, { n: course }) : f;

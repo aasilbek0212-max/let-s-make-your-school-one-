@@ -42,6 +42,9 @@ async function main() {
   assert(a.every((q) => q.q.uz && q.q.ru && q.choices.every((ch) => ch.uz && ch.ru)));
   assert.strictEqual(pointsFor(1000), 15); assert.strictEqual(pointsFor(20000), 10);
   ok('daily questions: same for one player, different between players, Uzbek and Russian');
+  const { makeRound } = require('./challenges');
+  for (const lv of ['A', 'B', 'C', 'D', 'U']) { const rr = makeRound('2026-12-21', 'x', lv, []); assert.strictEqual(rr.length, 10); assert(new Set(rr.filter((q) => q.subj).map((q) => q.subj)).size >= 5, 'mixes subjects'); }
+  ok('rounds for every level (classes 1-4, 5-7, 8-9, 10-11, university) mix at least 5 subjects');
   const uq = makeSet('2026-12-21', '1', 'u'); const kinds = new Set(uq.map((q) => q.kind));
   assert(['quant', 'logic', 'english', 'factU'].some((k) => kinds.has(k)) && !kinds.has('fact') && !kinds.has('clock'));
   assert(uq.every((q) => q.q.uz && q.q.ru && q.choices.length === 4 && q.choices.every((ch) => ch.uz && ch.ru)));
@@ -66,7 +69,7 @@ async function main() {
 
   let r = await fetch(base + '/health'); assert.strictEqual((await r.json()).ok, true);
   r = await fetch(base + '/', { headers: { 'Accept-Encoding': 'gzip' } });
-  const html = (await r.text()); assert(html.includes('Bilim jangi'));
+  const html = (await r.text()); assert(html.includes('Bilimlar jangi'));
   r = await fetch(base + '/schools.json'); const sj = await r.json(); assert.strictEqual(sj.list.length, dir.list.length);
   ok('serves the app, the list and /health');
 
@@ -84,11 +87,16 @@ async function main() {
   assert.strictEqual((await call('/api/join', { school: 'nope' }, 102)).status, 400);
   ok('joining a school, one change allowed, unknown schools refused');
 
-  // play a full day with the right answers, 3 seconds each
-  let st0;
-  async function playDay(uid, opts) {
+  // classes: school players pick their class before playing
+  assert.strictEqual((await call('/api/play/start', {}, 101)).status, 428);
+  assert.strictEqual((await call('/api/group', { group: 'g99' }, 101)).status, 400);
+  me = (await call('/api/group', { group: 'g9' }, 101)).body; assert.strictEqual(me.user.group, 'g9');
+  ok('school players pick their class (1-11 or teacher) before the first round');
+
+  // play a round: right answers, 3 seconds each
+  async function playRound(uid, opts) {
     opts = opts || {};
-    let st = (await call('/api/play/start', {}, uid)).body; assert.strictEqual(st.status, 'playing');
+    const st = (await call('/api/play/start', { again: !!opts.again }, uid)).body; assert.strictEqual(st.status, 'playing');
     const day = dayOf(clock); const p = await store.get('p:' + day + ':' + uid);
     let res;
     for (let i = 0; i < p.qs.length; i++) {
@@ -96,20 +104,31 @@ async function main() {
       const right = opts.wrongEvery && i % opts.wrongEvery === 0 ? (p.qs[i].answer + 1) % 4 : p.qs[i].answer;
       res = (await call('/api/play/answer', { i, c: right }, uid)).body;
     }
-    return res;
+    return Object.assign(res, { _p: p, _st: st });
   }
-  let res = await playDay(101);
+  let res = await playRound(101);
   assert.strictEqual(res.done, true); assert.strictEqual(res.correct, 10); assert.strictEqual(res.score, 10 * pointsFor(3000));
-  assert.strictEqual((await call('/api/play/start', {}, 101)).body.status, 'done');
-  ok(`a full correct day scores ${res.score}, and the day can't be played twice`);
+  assert.strictEqual(res._st.seconds, 60); assert.strictEqual(res._p.level, 'C');
+  assert.strictEqual(res.newBest, true); assert.strictEqual(res.gained, 150);
+  ok(`class 9: 60 seconds, class 8-9 level questions; a full correct round scores ${res.score}`);
 
-  await call('/api/me', {}, 102); await call('/api/join', { school: andijon12[0] }, 102);
-  res = await playDay(102, { fast: true });
+  const ids1 = res._p.qs.filter((q) => q.id).map((q) => q.id);
+  let res2 = await playRound(101, { again: true, wrongEvery: 1 });
+  assert.strictEqual(res2._st.round, 2); assert.strictEqual(res2.score, 0); assert.strictEqual(res2.best, 150); assert.strictEqual(res2.gained, 0);
+  assert(!res2._p.qs.some((q) => q.id && ids1.includes(q.id)), 'no repeated questions in later rounds');
+  let st = (await call('/api/play/start', {}, 101)).body; assert.strictEqual(st.status, 'done'); assert.strictEqual(st.best, 150);
+  ok('unlimited rounds: new questions each round, only the best round counts for the team');
+
+  await call('/api/me', {}, 102); await call('/api/join', { school: andijon12[0] }, 102); await call('/api/group', { group: 'g9' }, 102);
+  res = await playRound(102, { fast: true });
   assert.strictEqual(res.score, 0, 'answers under 0.8 s do not count');
   ok('suspiciously fast answers score nothing');
 
-  await call('/api/me', {}, 103); await call('/api/join', { school: andijon13[0] }, 103);
-  res = await playDay(103, { wrongEvery: 2 }); assert.strictEqual(res.correct, 5);
+  await call('/api/me', {}, 103); await call('/api/join', { school: andijon13[0] }, 103); await call('/api/group', { group: 'g3' }, 103);
+  res = await playRound(103, { wrongEvery: 2 }); assert.strictEqual(res.correct, 5);
+  assert.strictEqual(res._st.seconds, 108); assert.strictEqual(res._p.level, 'A');
+  assert(res._p.qs.some((q) => q.kind === 'bank'));
+  ok('class 3: 108 seconds and class 1-4 level questions from every subject');
   // rating = sum / (players + 10)
   let team = (await call('/api/team', {}, 101)).body;
   const r12 = Math.round((10 * pointsFor(3000) / (1 + 10)) * 10) / 10;
@@ -117,51 +136,66 @@ async function main() {
   assert.strictEqual(team.week.district.rank, 1); assert.strictEqual(team.week.district.total, 2);
   assert.strictEqual(team.members[0].name, 'Ali101');
   assert.strictEqual(team.derby.first, true); assert.strictEqual(team.derby.rival.id, andijon13[0]);
+  assert.strictEqual(team.groups[0].group, 'g9');
   const team3 = (await call('/api/team', {}, 103)).body; assert.strictEqual(team3.week.district.rank, 2); assert(team3.derby.diff < 0);
-  ok('school rating = points ÷ (players + 10), district rank, derby rival, team list');
+  // a better round later adds only the difference
+  res = await playRound(103, { again: true }); assert.strictEqual(res.newBest, true); assert.strictEqual(res.gained, 150 - 5 * pointsFor(3000));
+  const team3b = (await call('/api/team', {}, 103)).body; assert.strictEqual(team3b.week.sum, 150);
+  ok('school rating = points ÷ (players + 10), class contest, derby; a better round adds only the difference');
 
-  // classes inside a school
-  assert.strictEqual((await call('/api/group', { group: 'g99' }, 101)).status, 400);
-  me = (await call('/api/group', { group: 'g9' }, 101)).body; assert.strictEqual(me.user.group, 'g9');
-  ok('class picker (1-11 and teacher) for school students');
-
-  // a university student: own questions, faculty contest, national field ranking
-  const tdiu = dir.list.find((x) => x[3] === 'u' && x[1] === 'Toshkent davlat iqtisodiyot universiteti');
-  const tatu = dir.list.find((x) => x[3] === 'u' && x[1].startsWith('Toshkent axborot texnologiyalari universiteti (TATU)'));
-  for (const [uid, uni, grp, course] of [[201, tdiu, 'econ', 2], [202, tdiu, 'it', 1], [203, tatu, 'it', 3]]) {
-    await call('/api/me', {}, uid); await call('/api/join', { school: uni[0] }, uid);
+  // universities: real faculties from faculties.json
+  const facs = require('./faculties.json');
+  const fields = {}; for (const [uid, list] of Object.entries(facs)) list.forEach(([n, f], i) => { (fields[f] = fields[f] || []).push([uid, i]); });
+  const shared = Object.entries(fields).find(([f, l]) => new Set(l.map((x) => x[0])).size >= 2);
+  const [fld, pairs] = shared; const uA = pairs[0]; const uB = pairs.find((x) => x[0] !== uA[0]);
+  const otherFac = facs[uA[0]].findIndex((x) => x[1] !== fld);
+  const plan = [[201, uA[0], 'f' + uA[1], 2], [202, uA[0], 'f' + (otherFac >= 0 ? otherFac : uA[1]), 1], [203, uB[0], 'f' + uB[1], 3]];
+  for (const [uid, uni, grp, course] of plan) {
+    await call('/api/me', {}, uid); await call('/api/join', { school: uni }, uid);
     assert.strictEqual((await call('/api/group', { group: 'g9' }, uid)).status, 400);
+    assert.strictEqual((await call('/api/group', { group: 'econ' }, uid)).status, 400); // old generic fields are gone
+    assert.strictEqual((await call('/api/group', { group: 'f99' }, uid)).status, 400);
     me = (await call('/api/group', { group: grp, course }, uid)).body; assert.strictEqual(me.user.course, course);
   }
-  st0 = (await call('/api/play/start', {}, 201)).body;
-  assert(!['fact', 'clock'].includes(st0.question.kind));
-  const day0 = dayOf(clock); const pq = await store.get('p:' + day0 + ':201');
-  for (let i = 0; i < 10; i++) { clock += 3000; await call('/api/play/answer', { i, c: pq.qs[i].answer }, 201); }
-  await playDay(202, { wrongEvery: 2 }); await playDay(203);
+  const ru = await playRound(201); assert.strictEqual(ru._p.level, 'U'); assert.strictEqual(ru._st.seconds, 60);
+  await playRound(202, { wrongEvery: 2 }); await playRound(203);
   const tu = (await call('/api/team', {}, 201)).body;
-  assert.strictEqual(tu.groups.length, 2); assert.strictEqual(tu.groups[0].group, 'econ');
+  assert(tu.groups.length >= 1 && tu.groups[0].group === plan[0][2]);
   assert.strictEqual(tu.week.country.total, 2); // universities rank among universities only
   const sch = (await call('/api/rank', { period: 'week', kind: 's', scope: 'all' }, 201)).body; assert(sch.rows.every((r) => r.id[0] === 's'));
-  const fr = (await call('/api/fieldrank', { period: 'week', field: 'it' }, 201)).body;
-  assert.strictEqual(fr.rows.length, 2); assert.strictEqual(fr.rows[0].id, tatu[0]);
-  ok('universities: own ranking, faculty contest inside, national ranking by field of study');
+  const fr = (await call('/api/fieldrank', { period: 'week', field: fld }, 201)).body;
+  assert.strictEqual(fr.rows.length, 2); assert(fr.rows.every((r) => r.players === 1));
+  r = await fetch(base + '/faculties.json'); assert.strictEqual(Object.keys(await r.json()).length, Object.keys(facs).length);
+  ok(`universities: real faculties (${Object.keys(facs).length} universities), faculty contest, national ranking by field (${fld})`);
+
+  // a university with no faculty list yet: the student adds theirs, the owner approves
+  const noFac = dir.list.find((x) => x[3] === 'u' && !facs[x[0]]);
+  await call('/api/me', {}, 204); await call('/api/join', { school: noFac[0] }, 204);
+  const fq = (await call('/api/request', { type: 'fac', name: 'Faculty of Business', field: 'econ' }, 204)).body; assert.strictEqual(fq.request.status, 'pending');
+  r = await fetch(base + '/admin?key=k'); assert((await r.text()).includes('Faculty of Business'));
+  await fetch(base + '/admin?key=k', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: fq.request.id, ok: true }) });
+  me = (await call('/api/me', {}, 204)).body; assert.strictEqual(me.user.group, 'c0');
+  const cust = await (await fetch(base + '/api/custom')).json(); assert.strictEqual(cust.fac[noFac[0]][0][0], 'Faculty of Business');
+  await playRound(204);
+  const fr2 = (await call('/api/fieldrank', { period: 'week', field: 'econ' }, 204)).body; assert(fr2.rows.some((x) => x.id === noFac[0]));
+  ok('missing faculty: student adds it, owner approves, it joins the faculty contest and the field ranking');
 
   let top = (await call('/api/rank', { period: 'week', kind: 's', scope: 'all' }, 101)).body;
-  assert.strictEqual(top.rows[0].id, andijon12[0]); assert.strictEqual(top.total, 2);
+  assert.deepStrictEqual(top.rows.map((x) => x.id).sort(), [andijon12[0], andijon13[0]].sort()); assert.strictEqual(top.total, 2);
   top = (await call('/api/rank', { period: 'season', kind: 's', scope: 'r', idx: dir.districts[andijon12[2]][0] }, 101)).body; assert.strictEqual(top.rows.length, 2);
   ok('national and regional rankings, week and season');
 
   // next day: streak and a time-out
   clock += 86400000;
-  let st = (await call('/api/play/start', {}, 101)).body; assert.strictEqual(st.status, 'playing');
-  clock += 121000;
+  st = (await call('/api/play/start', {}, 101)).body; assert.strictEqual(st.status, 'playing'); assert.strictEqual(st.round, 1);
+  clock += 61000;
   res = (await call('/api/play/answer', { i: 0, c: 0 }, 101)).body; assert.strictEqual(res.done, true); assert.strictEqual(res.timeUp, true);
   me = (await call('/api/me', {}, 101)).body; assert.strictEqual(me.user.streak, 2);
-  ok('2-minute limit ends the round; streak counts days in a row');
+  ok('the time limit ends the round; streak counts days in a row');
 
   // next week: weekly ranking starts fresh, season keeps
   clock += 7 * 86400000;
-  team = (await call('/api/team', {}, 101)).body; assert.strictEqual(team.week.district.rank, null); assert.strictEqual(team.season.district.rank, 1);
+  team = (await call('/api/team', {}, 101)).body; assert.strictEqual(team.week.district.rank, null); assert(team.season.district.rank >= 1);
   ok('weekly ranking resets on Monday, season ranking stays');
 
   // "I can't find my school"
@@ -184,7 +218,10 @@ async function main() {
   r = await fetch(base + '/api/card', { method: 'POST', headers: { 'X-Dev-User': '101' }, body: png });
   const cardUrl = (await r.json()).url; assert(/\/card\/[\w-]+\.png$/.test(cardUrl));
   r = await fetch(base + new URL(cardUrl, base).pathname); assert.strictEqual(r.headers.get('content-type'), 'image/png');
-  ok('share card image saved for download');
+  const jpg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]).toString('base64');
+  r = await fetch(base + '/api/card', { method: 'POST', headers: { 'X-Dev-User': '101' }, body: jpg }); const jurl = (await r.json()).url; assert(/\.jpg$/.test(jurl));
+  r = await fetch(base + new URL(jurl, base).pathname); assert.strictEqual(r.headers.get('content-type'), 'image/jpeg');
+  ok('story and share pictures (PNG and JPEG) saved for Telegram and Instagram');
   srv.close();
 
   // ---------- Telegram sign-in check ----------
@@ -253,7 +290,7 @@ async function main() {
     return { ok: true, json: async () => ({ result }) }; };
   const up = makeStore({ UPSTASH_REDIS_REST_URL: 'https://db.example', UPSTASH_REDIS_REST_TOKEN: 't' });
   const app3 = createApp({ DEV_LOGIN: '1' }, { store: up, now });
-  await app3.league.ensureUser({ id: 9, first_name: 'X' }); await app3.league.join('9', andijon12[0]); await app3.league.start('9');
+  await app3.league.ensureUser({ id: 9, first_name: 'X' }); await app3.league.join('9', andijon12[0]); await app3.league.setGroup('9', 'g7'); await app3.league.start('9');
   await app3.league.addPoints('9', andijon12[0], 50, 'g7'); await app3.league.top({ period: 'week', kind: 's', scope: 'all' }); await app3.league.pendingRequests(); await app3.league.stats();
   global.fetch = realFetch;
   const bad = cmds.filter((c) => { const op = c[0]; if (/FLUSH|KEYS|RENAME|SELECT|CONFIG/.test(op)) return true;
