@@ -1,0 +1,15 @@
+Bilimlar jangi - scroll fix for the result screen
+=================================================
+What changed (one file: index.html)
+- The result screen ("Tayyor!") and the Daho 5 result now scroll, so OK is always reachable.
+- A round X button at the top right of the result screen, and Telegram's own Back button, also take you home.
+- The result screen is more compact on short windows (smaller trophy and score).
+- Pop-up lists (faculty list, class list) scroll too if they're taller than the window.
+
+Upload (1 minute)
+1. Unzip this file. You get a folder named "upload these" with index.html inside.
+2. Open github.com/aasilbek0212-max/let-s-make-your-school-one- (the repo's main page).
+3. Add file > Upload files, and drag the whole "upload these" FOLDER (not the file) onto the page.
+   GitHub then puts index.html inside the "upload these" folder, replacing the old one.
+4. Check the list under the drop area says "upload these/index.html", then press "Commit changes".
+Render puts it live by itself in 1-3 minutes. Close and reopen the game in Telegram to see it.
