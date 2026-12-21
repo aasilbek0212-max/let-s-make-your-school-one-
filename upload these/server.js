@@ -14,7 +14,7 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const { makeStore } = require('./store');
-const { makeLeague, loadDirectory, httpErr } = require('./league');
+const { makeLeague, loadDirectory, httpErr, pushConfig } = require('./league');
 const { makeBot, checkInitData } = require('./bot');
 const textsLib = require('./texts');
 
@@ -22,7 +22,7 @@ function createApp(env, opts) {
   opts = opts || {};
   const store = opts.store || makeStore(env);
   const dir = loadDirectory(opts.directoryFile);
-  const league = makeLeague({ store, dir, now: opts.now });
+  const league = makeLeague({ store, dir, now: opts.now, push: pushConfig(env) });
   const texts = textsLib.make({ uz: env.APP_NAME_UZ || undefined, ru: env.APP_NAME_RU || undefined });
   const publicUrl = (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
   const token = env.TELEGRAM_BOT_TOKEN || '';
@@ -82,10 +82,14 @@ function createApp(env, opts) {
     const out = { user: { id: u.id, name: u.name, lang: u.lang, streak: u.lastDay && (u.lastDay === league.dayOf() || isYesterday(u.lastDay, league.dayOf())) ? u.streak : 0, changes: u.changes || 0, remind: !!u.remind, group: u.group || null, course: u.course || null }, school: s, day: league.dayOf(), bot: bot && bot.username, appName: texts.NAME };
     if (!s && u.ref) out.suggested = await league.school(u.ref);
     out.request = await league.myRequest(u.id);
+    out.push = await league.pushState(u).catch(() => null);
     if (s) {
       out.play = await league.playState(u.id);
       out.week = await league.rankInfo(s.id, 'week');
       out.me = await league.myRankInSchool(u.id, s.id, 'season');
+      out.duel = await league.duelOf(s.id).catch(() => null);
+      out.genius = await league.geniusState(u.id).catch(() => null);
+      out.streakBonus = league.STREAK_BONUS; out.hardX = league.HARD_X;
     }
     return out;
   }
@@ -108,6 +112,8 @@ function createApp(env, opts) {
       case '/api/fieldrank': return send(res, 200, await league.fieldTop(body.period, String(body.field || ''), 50));
       case '/api/play/start': return send(res, 200, await league.start(u.id, !!body.again));
       case '/api/play/answer': return send(res, 200, await league.answer(u.id, body.i, body.c));
+      case '/api/genius/start': return send(res, 200, await league.geniusStart(u.id));
+      case '/api/genius/answer': return send(res, 200, await league.geniusAnswer(u.id, body.i, body.c));
       case '/api/rank': return send(res, 200, await league.top({ period: body.period, kind: body.kind, scope: body.scope, idx: body.idx, limit: 50 }));
       case '/api/team': {
         if (!u.school) throw httpErr(400, 'no school');
@@ -131,20 +137,42 @@ function createApp(env, opts) {
     const key = url.searchParams.get('key') || req.headers['x-admin-key'];
     if (!env.ADMIN_KEY || key !== env.ADMIN_KEY) return send(res, 403, 'Set ADMIN_KEY on Render and open /admin?key=YOUR_KEY');
     if (req.method === 'POST') {
-      const b = await json(req); const r = await league.decide(String(b.id), !!b.ok);
+      const b = await json(req);
+      if (b.action === 'announce') {
+        if (!bot) return send(res, 400, { error: 'bot is off' });
+        const msg = { uz: String(b.uz || '').trim().slice(0, 3500), ru: String(b.ru || '').trim().slice(0, 3500) };
+        if (!msg.uz) return send(res, 400, { error: 'empty' });
+        if (b.test) { for (const id of owners) await bot.send(id, escHtml(msg.uz) + (msg.ru ? '\n\n' + escHtml(msg.ru) : '')).catch(() => {}); return send(res, 200, { ok: true, test: true }); }
+        bot.broadcast(msg).then((r) => console.log('[announce]', JSON.stringify(r))).catch((e) => console.warn('[announce]', e.message));
+        return send(res, 200, { ok: true, started: true });
+      }
+      const r = await league.decide(String(b.id), !!b.ok);
       if (r && bot) await bot.tellRequester(r).catch(() => {});
       return send(res, 200, { ok: !!r });
     }
     const [st, pend] = [await league.stats(), await league.pendingRequests()];
+    const la = await store.get('ann:last'); const lr = await store.get('remind:last');
+    const lastAnn = la ? `${new Date(la.at).toISOString().slice(0, 16).replace('T', ' ')} UTC, sent to ${la.sent}` : 'none yet';
+    const lastRem = lr ? `${lr.day}, to ${lr.sent} players` : 'not yet';
     const rows = await Promise.all(pend.map(async (r) => { if (r.type === 'fac') { const un = await league.school(r.uni); return `<tr><td>${escHtml(r.name)}</td><td>Faculty (${escHtml(r.field)})</td><td>${escHtml(un ? un.name : r.uni)}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; } const d = dir.districts[r.d] || [0, '']; return `<tr><td>${escHtml(r.name)}</td><td>${r.kind === 'u' ? 'University' : 'School'}</td><td>${escHtml(dir.regions[d[0]])}, ${escHtml(d[1])}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; })).then((x) => x.join('')) || '<tr><td colspan="4">No pending requests</td></tr>';
     const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin</title>
 <style>body{font:15px system-ui;margin:16px;max-width:980px;color:#111}h2{margin:.2em 0}h3{margin:1.4em 0 .4em}td,th{border-bottom:1px solid #e5e5e5;padding:7px 8px;text-align:left}th{color:#666;font-weight:600}table{border-collapse:collapse;width:100%}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}button{font-size:18px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.kpi{background:#f4f5fb;border-radius:12px;padding:12px}.kpi b{display:block;font-size:26px}.kpi span{color:#555;font-size:13px}
 .bar{background:#e8eaf6;border-radius:6px;height:10px;min-width:2px}.bar i{display:block;height:10px;border-radius:6px;background:#3949ab}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:700px){.two{grid-template-columns:1fr}}.muted{color:#666;font-size:13px}</style>
 <h2>${escHtml(texts.NAME.uz)} — owner stats</h2><p class="muted">Tashkent time, ${escHtml(league.dayOf())}. Reload the page for fresh numbers.</p>
+${challengeHtml(await league.challenge())}
 ${adminStats(st)}
+<h3>Announce an update to all players</h3>
+<p class="muted">Goes to ${bot ? await bot.audience() : 0} players (everyone who hasn't turned reminders off), with a Play button. Last one: ${escHtml(lastAnn)}. Reminders last sent: ${escHtml(lastRem)}.</p>
+<textarea id="au" rows="4" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid #ccc" placeholder="Uzbek text (everyone gets this if the Russian box is empty)"></textarea>
+<textarea id="ar" rows="3" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid #ccc;margin-top:6px" placeholder="Russian text (optional)"></textarea>
+<p><button onclick="ann(1)" style="font-size:15px;padding:8px 12px">Send a test to me</button> <button onclick="ann(0)" style="font-size:15px;padding:8px 12px;background:#3949ab;color:#fff;border:0;border-radius:8px">📣 Send to all players</button> <span id="as" class="muted"></span></p>
 <h3>Requests to add a school, university or faculty</h3><table><tr><th>Name</th><th>Type</th><th>Place</th><th></th></tr>${rows}</table>
-<script>async function act(id,ok){await fetch(location.pathname+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,ok:!!ok})});location.reload()}</script>`;
+<script>async function ann(test){const uz=document.getElementById('au').value.trim(),ru=document.getElementById('ar').value.trim();if(!uz){alert('Write the Uzbek text first');return}
+if(!test&&!confirm('Send this to all players now? It cannot be taken back.'))return;
+const r=await fetch(location.pathname+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'announce',uz,ru,test:!!test})});
+document.getElementById('as').textContent=r.ok?(test?'Test sent to you in Telegram.':'Sending started. It takes a few minutes; you\'ll see the count here after a reload.'):'Something went wrong.'}
+async function act(id,ok){await fetch(location.pathname+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,ok:!!ok})});location.reload()}</script>`;
     return send(res, 200, page, { 'Content-Type': 'text/html; charset=utf-8' });
   }
 
@@ -162,7 +190,13 @@ ${adminStats(st)}
       }
       if (p === '/cron') {
         if (!env.ADMIN_KEY || url.searchParams.get('key') !== env.ADMIN_KEY) return send(res, 403, 'no');
-        if (url.searchParams.get('job') === 'remind' && bot) { bot.remindAll().then((n) => console.log('[cron] reminders sent:', n)).catch((e) => console.warn('[cron]', e.message)); return send(res, 200, { started: true }); }
+        if (url.searchParams.get('job') === 'remind' && bot) {
+          // once a day; the server also does this by itself between 18:00 and 22:00 Tashkent time when it's awake
+          const go = url.searchParams.get('force') === '1' ? true : await store.add('remrun:' + league.dayOf(), 1, 2 * 86400);
+          if (!go) return send(res, 200, { started: false, reason: 'already sent today' });
+          bot.remindAll().then((n) => console.log('[cron] reminders sent:', n)).catch((e) => console.warn('[cron]', e.message));
+          return send(res, 200, { started: true });
+        }
         return send(res, 200, { ok: true });
       }
       if (p === '/admin') return await admin(req, res, url);
@@ -186,15 +220,24 @@ ${adminStats(st)}
 }
 
 // ---------- owner stats page ----------
-const SRC_LABEL = { invite: "A friend's invite", story: "A friend's story", link: 'A shared team link', self: 'Found it themselves', before: 'Joined before tracking started' };
+const SRC_LABEL = { invite: "A friend's invite", story: "A friend's story", link: 'A shared team link', group: 'A Telegram group', self: 'Found it themselves', before: 'Joined before tracking started' };
 const HEARD_LABEL = { friend: 'A friend told them', insta: 'Instagram', tgchan: 'Telegram channel or group', tiktok: 'TikTok', teacher: 'Teacher or school', other: 'Other' };
 const SHARE_LABEL = { inv: 'Invite cards sent', tg: 'Telegram stories', ig: 'Instagram stories', card: 'Result pictures saved' };
 function pct(n, total) { return total ? Math.round((n / total) * 100) + '%' : '0%'; }
 function bar(n, max) { return `<div class="bar"><i style="width:${max ? Math.max(2, Math.round((n / max) * 100)) : 0}%"></i></div>`; }
+// the 100-new-players challenge (Dec 21-23): who joined since it started, and how many really played
+function challengeHtml(c) {
+  const pctDone = Math.min(100, Math.round((c.joined / c.goal) * 100));
+  const tk = (ts) => new Date(ts + 5 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  const src = Object.entries(c.src).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${escHtml(SRC_LABEL[k] || k)}: ${n}`).join(' · ') || 'nobody yet';
+  const days = Object.entries(c.byDay).sort().map(([d, n]) => `${d}: ${n}`).join(' · ');
+  return `<h3>🎯 100 new players challenge</h3><div class="kpis"><div class="kpi"><b>${c.joined} / ${c.goal}</b><span>new players since ${tk(c.start)} Tashkent</span></div><div class="kpi"><b>${c.played}</b><span>of them played a round</span></div><div class="kpi"><b>${c.withSchool}</b><span>picked a school or university</span></div></div>
+<div class="bar" style="margin-top:10px;height:14px"><i style="width:${pctDone}%;height:14px"></i></div><p class="muted">How they came: ${src}${days ? '<br>By day: ' + days : ''}<br>Ends ${tk(c.end)} Tashkent time.</p>`;
+}
 function adminStats(st) {
   const e = escHtml; const fmt = (n) => Number(n || 0).toLocaleString('en-US');
   const tracked = Object.values(st.src).reduce((a, b) => a + b, 0);
-  const viaFriends = st.src.invite + st.src.story + st.src.link;
+  const viaFriends = st.src.invite + st.src.story + st.src.link + st.src.group;
   const kpi = (n, label) => `<div class="kpi"><b>${n}</b><span>${label}</span></div>`;
   const maxSrc = Math.max(1, ...Object.values(st.src));
   const srcRows = Object.keys(SRC_LABEL).map((k) => `<tr><td>${SRC_LABEL[k]}</td><td class="n">${fmt(st.src[k])}</td><td class="n">${pct(st.src[k], tracked)}</td><td class="n">${k === 'before' ? '' : fmt(st.srcWeek[k])}</td><td class="n">${fmt(st.played[k])}</td><td style="width:22%">${bar(st.src[k], maxSrc)}</td></tr>`).join('');
@@ -234,6 +277,10 @@ if (require.main === module) {
     console.log(`School League on port ${port} (data: ${app.store.kind}${app.publicUrl ? ', address ' + app.publicUrl : ''})`);
     if (!process.env.TELEGRAM_BOT_TOKEN) console.log('TELEGRAM_BOT_TOKEN is not set: the bot is off.');
     app.league.backfillStats().then((n) => { if (n !== false) console.log('[stats] counted earlier players:', n); }).catch((e) => console.warn('[stats] backfill', e.message));
+    if (app.bot) {
+      const tickRemind = () => app.bot.remindIfDue().then((n) => { if (n != null) console.log('[remind] sent:', n); }).catch((e) => console.warn('[remind]', e.message));
+      setTimeout(tickRemind, 60 * 1000); setInterval(tickRemind, 10 * 60 * 1000);
+    }
     if (app.bot) app.bot.setup().then((me) => console.log('Bot ready: @' + me.username)).catch((e) => console.error('Bot setup failed:', e.message));
   });
   const stop = () => { try { app.store.flush(); } catch (e) { /* ignore */ } process.exit(0); };

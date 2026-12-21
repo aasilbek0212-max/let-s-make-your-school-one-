@@ -292,10 +292,15 @@ function makeSet(day, playerId, track) {
 }
 
 // points for one right answer: 10, plus up to 5 for speed
-function pointsFor(ms) {
+// Points for a right answer: 1,000, plus a speed bonus of up to 1,000 more (in steps of 100).
+// Answer within 2 seconds for the full bonus; it falls to 0 at 12 seconds (20 seconds for classes 1-4).
+const BASE_POINTS = 1000;
+const SPEED_MAX = 1000;
+function pointsFor(ms, level) {
   if (ms < 0) return 0;
-  const sec = ms / 1000;
-  return 10 + Math.max(0, Math.min(5, Math.round(5 - (sec - 2) * 0.5)));
+  const sec = ms / 1000; const slow = level === 'A' ? 20 : 12;
+  const steps = sec <= 2 ? 10 : Math.max(0, Math.round(10 * (slow - sec) / (slow - 2)));
+  return BASE_POINTS + steps * (SPEED_MAX / 10);
 }
 
 // ---------- rounds by class level (all subjects) ----------
@@ -317,7 +322,7 @@ const MATH = {
 };
 const MATH_PER_ROUND = 3;
 function levelOf(kind, group) {
-  if (kind === 'u') return 'U';
+  if (kind === 'u') return group === 'found' ? 'F' : 'U'; // F = Foundation year
   const m = /^g(\d+)$/.exec(group || ''); if (!m) return group === 'teach' ? 'D' : 'B';
   const g = Number(m[1]); return g <= 4 ? 'A' : g <= 7 ? 'B' : g <= 9 ? 'C' : 'D';
 }
@@ -342,4 +347,92 @@ function makeRound(day, seed, level, exclude) {
   return shuffle(r, out);
 }
 
-module.exports = { makeRound, levelOf, timeLimitSec, POOL, makeSet, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, FACTS, makers, rngFrom };
+// ---------- university students: questions from their own field of study only ----------
+// bank-fields.json: { it, eng, econ, law, med, nat, ped, lang, soc, art, agro, found: [[uz[5], ru[5]]] }
+const FIELD_BANK = require('./bank-fields.json');
+const FIELD_POOL = {};
+for (const [f, list] of Object.entries(FIELD_BANK)) FIELD_POOL[f] = list.map(([uz, ru], i) => ({ id: 'fd:' + f + ':' + i, uz, ru }));
+// fields where maths is part of the subject get a couple of freshly made maths questions too
+const FIELD_MATH = { it: ['quant', 'logic'], eng: ['quant', 'quant'], econ: ['percent', 'quant'], nat: ['quant', 'logic'], found: ['quant', 'percent', 'sequence'] };
+const dayNo = (day) => Math.floor(Date.parse(day + 'T00:00:00Z') / 86400000);
+const asQ = (q, r, extra) => { const order = shuffle(r, [0, 1, 2, 3]); return Object.assign({ kind: 'bank', id: q.id, q: { uz: q.uz[0], ru: q.ru[0] }, choices: order.map((j) => ({ uz: q.uz[1 + j], ru: q.ru[1 + j] })), answer: order.indexOf(0) }, extra || {}); };
+const mathId = (q) => 'm:' + crypto.createHash('sha1').update(String(q.q && q.q.uz)).digest('hex').slice(0, 10);
+// a freshly made maths question, re-made if the player has already seen the very same one
+function freshMath(r, kind, used, exclude) {
+  let q; for (let t = 0; t < 8; t++) { q = { kind, ...makers[kind](r, used) }; q.id = q.id || mathId(q); if (!exclude.has(q.id)) break; }
+  return q;
+}
+// pick from a pool, never a question this player has seen (until the whole pool is used up)
+function pickFrom(r, pool, exclude, taken) {
+  const left = pool.filter((q) => !exclude.has(q.id) && !taken.has(q.id));
+  const list = left.length ? left : pool.filter((q) => !taken.has(q.id)); if (!list.length) return null;
+  return list[Math.floor(r() * list.length)];
+}
+
+// one round of 10. `exclude` = ids this player has already seen (kept for months, so questions don't repeat);
+// `field` = the student's field of study (university) or 'found' (Foundation year)
+function makeRound(day, seed, level, exclude, field) {
+  exclude = new Set(exclude || []);
+  const r = rngFrom(day + '|' + seed + '|' + level + '|' + (field || '')); const used = new Set(); const out = []; const taken = new Set();
+  const fpool = level === 'F' ? FIELD_POOL.found : level === 'U' && field ? FIELD_POOL[field] : null;
+  if (fpool) {
+    for (const kind of FIELD_MATH[level === 'F' ? 'found' : field] || []) out.push(freshMath(r, kind, used, exclude));
+    while (out.length < QUESTIONS_PER_DAY) { const q = pickFrom(r, fpool, exclude, taken); if (!q) break; taken.add(q.id); out.push(asQ(q, r, { subj: level === 'F' ? 'found' : field })); }
+    return shuffle(r, out);
+  }
+  level = POOL[level] ? level : 'B';
+  for (const kind of shuffle(r, MATH[level]).slice(0, MATH_PER_ROUND)) out.push(freshMath(r, kind, used, exclude));
+  const pool = POOL[level]; let subjects = shuffle(r, Object.keys(pool));
+  if (level === 'U') subjects = shuffle(r, subjects.concat(['eng', 'gen', 'logic'])); // more of the university banks
+  // subjects that still have unseen questions come first
+  const fresh = (sj) => (pool[sj] || []).some((q) => !exclude.has(q.id) && !taken.has(q.id));
+  let si = 0, guard = 0;
+  while (out.length < QUESTIONS_PER_DAY && guard++ < 400) {
+    let subj = subjects[si++ % subjects.length];
+    if (!fresh(subj)) { const alt = subjects.find(fresh); if (alt) subj = alt; }
+    const q = pickFrom(r, pool[subj] || [], exclude, taken); if (!q) continue;
+    taken.add(q.id); out.push(asQ(q, r, { subj }));
+  }
+  return shuffle(r, out);
+}
+
+// one extra-hard question a day: the same for everyone at a level (or field), worth triple points.
+// Days walk through a fixed shuffled order, so it doesn't repeat until the whole list has been used.
+const HARD_FROM = { A: 'B', B: 'C', C: 'D', D: 'U', U: 'U' };
+const HARD_X = 3;
+function dailyHard(day, level, field) {
+  let all;
+  if (level === 'F') all = FIELD_POOL.found.map((q) => ['found', q]);
+  else if (level === 'U' && field && FIELD_POOL[field]) all = FIELD_POOL[field].map((q) => [field, q]);
+  else {
+    const from = HARD_FROM[level] || 'C'; const pool = POOL[from];
+    const subjects = from === 'U' ? ['logic', 'eng'] : Object.keys(pool).filter((k) => k !== 'gen');
+    all = []; for (const sj of subjects) for (const q of pool[sj] || []) all.push([sj, q]);
+  }
+  const order = shuffle(rngFrom('hard-order|' + level + '|' + (field || '')), all);
+  const [subj, q] = order[((dayNo(day) % order.length) + order.length) % order.length];
+  return asQ(q, rngFrom(day + '|hard|' + level), { subj, hard: true, id: 'hard:' + q.id });
+}
+
+// ---------- "Daho 5": five very hard questions a day, the same for everyone in a tier ----------
+const GENIUS = require('./bank-genius.json'); // { J: classes 1-7, S: classes 8-11, Foundation, university }
+const GENIUS_POOL = { J: GENIUS.J.map(([uz, ru], i) => ({ id: 'gj:' + i, uz, ru })), S: GENIUS.S.map(([uz, ru], i) => ({ id: 'gs:' + i, uz, ru })) };
+const GENIUS_N = 5;
+const GENIUS_SEC = 100;
+const geniusTier = (level) => (level === 'A' || level === 'B' ? 'J' : 'S');
+function geniusRound(day, level) {
+  const tier = geniusTier(level); const pool = GENIUS_POOL[tier];
+  const order = shuffle(rngFrom('genius-order|' + tier), pool);
+  const start = ((dayNo(day) * GENIUS_N) % order.length + order.length) % order.length;
+  const r = rngFrom(day + '|genius|' + tier);
+  const out = []; for (let k = 0; k < GENIUS_N; k++) out.push(asQ(order[(start + k) % order.length], r, { subj: 'genius', genius: true }));
+  return out;
+}
+// a right answer is worth 5,000, plus up to 5,000 more for speed (full within 5 seconds, nothing after 25)
+function geniusPoints(ms) {
+  if (ms < 0) return 0; const sec = ms / 1000;
+  const steps = sec <= 5 ? 10 : Math.max(0, Math.round(10 * (25 - sec) / 20));
+  return 5000 + steps * 500;
+}
+
+module.exports = { BASE_POINTS, FIELD_POOL, GENIUS_POOL, GENIUS_N, GENIUS_SEC, geniusRound, geniusPoints, geniusTier, HARD_X, dailyHard, SPEED_MAX, makeRound, levelOf, timeLimitSec, POOL, makeSet, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, FACTS, makers, rngFrom };

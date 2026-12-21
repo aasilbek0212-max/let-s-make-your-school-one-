@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { makeRound, levelOf, timeLimitSec, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC } = require('./challenges');
+const { makeRound, dailyHard, HARD_X, levelOf, timeLimitSec, pointsFor, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, geniusRound, geniusPoints, GENIUS_SEC, BASE_POINTS } = require('./challenges');
 
 const MIN_ANSWER_MS = 800;      // answers faster than this don't count (bots and copying)
 const RATING_K = 10;            // rating = points / (players + 10)
@@ -13,8 +13,14 @@ const SCHOOL_GROUPS = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7', 'g8', 'g9', 'g1
 const FIELDS = ['it', 'econ', 'med', 'ped', 'law', 'eng', 'lang', 'soc', 'nat', 'agro', 'art'];
 const UNI_GROUPS = FIELDS.concat(['other', 'teach']); // older field-only choices, still shown for players who picked them
 const WEEK_TTL = 60 * 86400;    // keep weekly data for 60 days
+const STREAK_BONUS = { 3: 2000, 7: 5000, 30: 20000 }; // bonus points for playing that many days in a row
+const REPLAY_CAP = 40000;       // most points a player's replays (round 2, 3, ...) can add to the team in one day
+const DUEL_BONUS = 10000;       // points for the school that wins its daily duel
+const SEEN_KEEP = 5000;         // question ids remembered per player, so questions don't repeat
+const SEEN_TTL = 200 * 86400;
+const DUEL_K = 3;               // duel score = today's points / (today's players + 3)
 const TZ_OFFSET_MIN = 5 * 60;   // Tashkent is UTC+5 all year
-const SOURCES = ['invite', 'story', 'link', 'self'];  // how a player found the game ('before' = joined before this was tracked)
+const SOURCES = ['invite', 'story', 'link', 'group', 'self'];  // how a player found the game ('before' = joined before this was tracked)
 const HEARD = ['friend', 'insta', 'tgchan', 'tiktok', 'teacher', 'other']; // answers to "where did you hear about us?"
 const SHARES = ['inv', 'tg', 'ig', 'card'];           // invite cards, Telegram stories, Instagram stories, saved pictures
 
@@ -41,8 +47,20 @@ function loadDirectory(file) {
   return { raw, byId, regions: raw.regions, districts: raw.districts, fac };
 }
 
-function makeLeague({ store, dir, now }) {
+// 48-hour launch push (Dec 21-23, 2026): the first FOUNDERS players get the "Asoschi" badge for good,
+// and a player whose invited friends have played their first round (AMBASSADOR of them) gets "Elchi".
+// Change the dates and numbers on Render with PUSH_START, PUSH_END and FOUNDERS, without editing code.
+const PUSH_DEFAULT = { start: '2026-12-21T14:10:00Z', end: '2026-12-23T18:59:59Z', founders: 150, ambassador: 3 };
+function pushConfig(env) {
+  env = env || {};
+  const ts = (v, d) => { const n = Date.parse(v || ''); return Number.isFinite(n) ? n : Date.parse(d); };
+  const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n) : d; };
+  return { start: ts(env.PUSH_START, PUSH_DEFAULT.start), end: ts(env.PUSH_END, PUSH_DEFAULT.end), founders: num(env.FOUNDERS, PUSH_DEFAULT.founders), ambassador: num(env.AMBASSADOR_FRIENDS, PUSH_DEFAULT.ambassador) };
+}
+
+function makeLeague({ store, dir, now, push }) {
   now = now || (() => Date.now());
+  const PUSH = push || pushConfig();
   let custom = null; // schools added after a player asked for them
   async function loadCustom() {
     if (!custom) { custom = (await store.get('custom')) || []; for (const s of custom) dir.byId.set(s.id, s); }
@@ -55,11 +73,21 @@ function makeLeague({ store, dir, now }) {
   }
 
   // ---------- players ----------
-  async function getUser(uid) { return store.get('u:' + uid); }
+  async function getUser(uid) { const u = await store.get('u:' + uid); return u ? fixFaculty(u) : u; }
+  // faculty lists were corrected (Dec 2026): move a student's old faculty choice to the same faculty in the new list
+  async function fixFaculty(u) {
+    const m = /^f(\d+)$/.exec(u.group || ''); const old = dir.fac._old || {};
+    if (!m || u.facv === 2 || !u.school || !old[u.school]) return u;
+    const name = String(old[u.school][+m[1]] || '').toLowerCase(); const list = dir.fac[u.school] || [];
+    const idx = name ? list.findIndex((x) => x[0].toLowerCase() === name) : -1;
+    u.group = idx >= 0 ? 'f' + idx : null; u.facv = 2; await saveUser(u); return u;
+  }
   async function saveUser(u) { await store.set('u:' + u.id, u); }
   // How a player found the game, from the /start link: a friend's invite, a friend's story,
   // a shared team link with no name on it, or nothing at all (they found the bot themselves).
   function parseRef(payload, selfId) {
+    const gm = /^g(-?\d{1,20})$/.exec(String(payload || ''));
+    if (gm) return { src: 'group', chat: gm[1] }; // opened from the game's button in a Telegram group
     const m = /^(?:s_([a-z]\d+b?)|app)(?:_([it])(\d{1,15}))?$/i.exec(String(payload || ''));
     if (!m) return { src: 'self' };
     const by = m[3] && m[3] !== String(selfId) ? m[3] : null;
@@ -84,7 +112,8 @@ function makeLeague({ store, dir, now }) {
   }
   async function countNewUser(u) {
     const day = dayOf(u.created || now()); const per = weekOf(u.created || now());
-    await store.incr('cnt:users');
+    const nth = await store.incr('cnt:users');
+    if (nth <= PUSH.founders && !u.founder) { u.founder = nth; await saveUser(u); } // one of the first players: "Asoschi" badge
     await store.incr('cnt:src:' + u.src);
     await store.incr('cnt:new:' + day); await store.expire('cnt:new:' + day, WEEK_TTL);
     await store.incr('cnt:new:' + day + ':' + u.src); await store.expire('cnt:new:' + day + ':' + u.src, WEEK_TTL);
@@ -122,7 +151,7 @@ function makeLeague({ store, dir, now }) {
   }
 
   // ---------- daily challenge ----------
-  const strip = (q) => ({ q: q.q, choices: q.choices, kind: q.kind });
+  const strip = (q) => ({ q: q.q, choices: q.choices, kind: q.kind, hard: !!q.hard });
   // Players can play as many rounds a day as they like; only their best round of the day counts for the team.
   async function playState(uid) {
     const day = dayOf(now());
@@ -130,14 +159,15 @@ function makeLeague({ store, dir, now }) {
     if (!p) return { status: 'new' };
     if (!p.done && now() > p.deadline) await finish(uid, p);
     const best = Number(await store.get('best:' + day + ':' + uid)) || 0;
-    const base = { round: p.r || 1, best, total: p.qs.length, seconds: p.limit || TIME_LIMIT_SEC, now: now() };
+    const [tday, rep] = await store.getMany(['tday:' + day + ':' + uid, 'rep:' + day + ':' + uid]);
+    const base = { round: p.r || 1, level: p.level || '', best, teamToday: Number(tday) || 0, replayLeft: Math.max(0, REPLAY_CAP - (Number(rep) || 0)), replayCap: REPLAY_CAP, total: p.qs.length, seconds: p.limit || TIME_LIMIT_SEC, now: now() };
     if (p.done) return Object.assign(base, { status: 'done', score: p.score, correct: p.correct });
     return Object.assign(base, { status: 'playing', i: p.i, question: strip(p.qs[p.i]), deadline: p.deadline, score: p.score });
   }
   async function start(uid, again) {
     const u = await getUser(uid); if (!u || !u.school) throw httpErr(400, 'pick a school first');
     const sch = await school(u.school);
-    if (sch.kind !== 'u' && !u.group) throw httpErr(428, 'pick your class first');
+    if (!u.group) throw httpErr(428, sch.kind === 'u' ? 'pick your faculty first' : 'pick your class first');
     const day = dayOf(now()); const key = 'p:' + day + ':' + uid;
     let p = await store.get(key);
     if (p && !p.done && now() > p.deadline) { await finish(uid, p); p = await store.get(key); }
@@ -145,9 +175,11 @@ function makeLeague({ store, dir, now }) {
       // a round finished before this version had no 'best' saved: its score is already counted
       if (p && p.done && !p.r && (await store.get('best:' + day + ':' + uid)) == null) await store.set('best:' + day + ':' + uid, p.score, 2 * 86400);
       const t = now(); const r = p ? (p.r || 1) + 1 : 1;
-      const seenKey = 'seen:' + day + ':' + uid; const seen = (await store.get(seenKey)) || [];
+      const seenKey = 'seenq:' + uid; const seen = (await store.get(seenKey)) || []; // every question this player has had, for months
       const level = levelOf(sch.kind, u.group); const limit = timeLimitSec(sch.kind, u.group);
-      const qs = makeRound(day, uid + ':' + r, level, seen);
+      const field = sch.kind === 'u' && u.group !== 'found' ? await fieldOf(sch.id, u.group) : null;
+      const qs = makeRound(day, uid + ':' + r, level, seen, field);
+      if (r === 1) { const h = dailyHard(day, level, field); if (!qs.some((q) => q.id === h.id)) qs[qs.length - 1] = h; } // the day's hard question closes the first round
       const np = { day, r, level, limit, school: u.school, group: u.group || null, qs, i: 0, shownAt: t, startedAt: t, deadline: t + limit * 1000, score: 0, correct: 0, log: [], done: false };
       if (r === 1) {
         if (!(await store.add(key, np, 2 * 86400))) return playState(uid);
@@ -155,12 +187,12 @@ function makeLeague({ store, dir, now }) {
         if (!u.played) { // first round ever: count who came through a friend and actually played
           u.played = day; await saveUser(u);
           await store.incr('cnt:played:' + (u.src || 'before'));
-          if (u.by) await store.zincr('invplay', 1, u.by);
+          if (u.by) { const n = await store.zincr('invplay', 1, u.by); emit({ type: 'friendPlayed', by: String(u.by), uid: String(uid), n: Math.round(n) }); }
         }
       }
       else { if (!(await store.add('lock:' + day + ':' + uid + ':' + r, 1, 3600))) return playState(uid); await store.set(key, np, 2 * 86400); }
       await store.incr('cnt:rounds:' + day);
-      await store.set(seenKey, seen.concat(qs.filter((q) => q.id).map((q) => q.id)).slice(-600), 2 * 86400);
+      await store.set(seenKey, seen.concat(qs.filter((q) => q.id && !q.hard).map((q) => q.id)).slice(-SEEN_KEEP), SEEN_TTL);
     }
     return playState(uid);
   }
@@ -173,11 +205,11 @@ function makeLeague({ store, dir, now }) {
     if (Number(i) !== p.i) throw httpErr(409, 'wrong question');
     const q = p.qs[p.i]; const ms = t - p.shownAt; const right = Number(choice) === q.answer;
     const tooFast = right && ms < MIN_ANSWER_MS;
-    const pts = right && !tooFast ? pointsFor(ms) : 0;
+    const pts = right && !tooFast ? pointsFor(ms, p.level) * (q.hard ? HARD_X : 1) : 0;
     p.score += pts; if (right && !tooFast) p.correct++;
     p.log.push([p.i, Number(choice), ms, pts]);
     p.i++; p.shownAt = t;
-    const res = { right, tooFast, points: pts, answer: q.answer, score: p.score };
+    const res = { right, tooFast, hard: !!q.hard, points: pts, speed: pts ? (q.hard ? pts / HARD_X : pts) - BASE_POINTS : 0, answer: q.answer, score: p.score };
     if (p.i >= p.qs.length) { const fin = await finish(uid, p); return Object.assign(res, { done: true, correct: p.correct, total: p.qs.length }, fin); }
     await store.set(key, p, 2 * 86400);
     return Object.assign(res, { next: { i: p.i, question: strip(p.qs[p.i]) }, deadline: p.deadline });
@@ -190,36 +222,207 @@ function makeLeague({ store, dir, now }) {
     const bestKey = 'best:' + p.day + ':' + uid;
     const best = Number(await store.get(bestKey)) || 0;
     const u = await getUser(uid);
-    if (u && u.lastDay !== p.day) { u.streak = u.lastDay === yesterday(p.day) ? (u.streak || 0) + 1 : 1; u.lastDay = p.day; }
-    if (u) { u.lastScore = Math.max(best, p.score); await saveUser(u); }
-    if (p.score > best) {
-      await store.set(bestKey, p.score, 2 * 86400);
-      await addPoints(uid, p.school, p.score - best, p.group); // only the improvement on today's best counts
-      return { best: p.score, newBest: true, gained: p.score - best };
+    let streakBonus = null;
+    if (u && u.lastDay !== p.day) {
+      u.streak = u.lastDay === yesterday(p.day) ? (u.streak || 0) + 1 : 1; u.lastDay = p.day;
+      if (STREAK_BONUS[u.streak]) streakBonus = { days: u.streak, points: STREAK_BONUS[u.streak] };
     }
-    return { best, newBest: false, gained: 0 };
+    if (u) { u.lastScore = Math.max(best, p.score); await saveUser(u); }
+    // What the team gets from this round:
+    //   the first round of the day counts in full;
+    //   a replay counts half, or in full when every answer is right;
+    //   replays add at most REPLAY_CAP points a day, so spamming rounds can't buy the ranking.
+    const r = p.r || 1; const perfect = p.correct === p.qs.length && p.score > 0;
+    let counted = r === 1 || perfect ? p.score : Math.round(p.score / 2); let capped = false;
+    const repKey = 'rep:' + p.day + ':' + uid;
+    if (r > 1 && counted > 0) {
+      const used = Number(await store.get(repKey)) || 0; const left = Math.max(0, REPLAY_CAP - used);
+      if (counted > left) { counted = left; capped = true; }
+      if (counted > 0) { await store.incr(repKey, counted); await store.expire(repKey, 2 * 86400); }
+    }
+    if (p.score > best) await store.set(bestKey, p.score, 2 * 86400);
+    let out = { best: Math.max(best, p.score), newBest: p.score > best, gained: counted, counted: r === 1 ? 'full' : perfect ? 'perfect' : 'half', capped, took: [] };
+    if (counted > 0) {
+      const { took } = await addPoints(uid, p.school, counted, p.group);
+      out.took = took;
+      const tk = 'tday:' + p.day + ':' + uid; await store.incr(tk, counted); await store.expire(tk, 2 * 86400);
+    }
+    out.replayLeft = Math.max(0, REPLAY_CAP - (Number(await store.get(repKey)) || 0));
+    out.teamToday = Number(await store.get('tday:' + p.day + ':' + uid)) || 0;
+    if (streakBonus) { // the streak bonus goes to the team too (it doesn't change today's best round)
+      const r2 = await addPoints(uid, p.school, streakBonus.points, p.group);
+      out.streakBonus = streakBonus; out.took = [...new Set(out.took.concat(r2.took))];
+    }
+    return out;
+  }
+
+  // ---------- "Daho 5": five very hard questions once a day, opens after the first round ----------
+  async function geniusState(uid) {
+    const day = dayOf(now()); let g = await store.get('gq:' + day + ':' + uid);
+    if (!g) { const p = await store.get('p:' + day + ':' + uid); return { status: p && (p.done || (p.r || 1) > 1) ? 'ready' : 'locked', total: 5, seconds: GENIUS_SEC }; }
+    if (!g.done && now() > g.deadline) { await geniusFinish(uid, g); g = await store.get('gq:' + day + ':' + uid); }
+    if (g.done) return { status: 'done', score: g.score, correct: g.correct, total: g.qs.length };
+    return { status: 'playing', i: g.i, question: strip(g.qs[g.i]), deadline: g.deadline, now: now(), score: g.score, total: g.qs.length, seconds: GENIUS_SEC, level: g.level };
+  }
+  async function geniusStart(uid) {
+    const u = await getUser(uid); if (!u || !u.school || !u.group) throw httpErr(400, 'pick a school first');
+    const st = await geniusState(uid); if (st.status === 'locked') throw httpErr(423, 'play the first round first');
+    if (st.status !== 'ready') return st;
+    const sch = await school(u.school); const day = dayOf(now()); const t = now();
+    const level = levelOf(sch.kind, u.group);
+    const g = { day, level, school: u.school, group: u.group, qs: geniusRound(day, level), i: 0, shownAt: t, deadline: t + GENIUS_SEC * 1000, score: 0, correct: 0, done: false };
+    if (await store.add('gq:' + day + ':' + uid, g, 2 * 86400)) await store.incr('cnt:genius:' + day);
+    return geniusState(uid);
+  }
+  async function geniusAnswer(uid, i, choice) {
+    const day = dayOf(now()); const key = 'gq:' + day + ':' + uid;
+    const g = await store.get(key); if (!g) throw httpErr(400, 'not started');
+    if (g.done) return { done: true, score: g.score, correct: g.correct, total: g.qs.length };
+    const t = now();
+    if (t > g.deadline) { const fin = await geniusFinish(uid, g); return Object.assign({ done: true, timeUp: true, score: g.score, correct: g.correct, total: g.qs.length }, fin); }
+    if (Number(i) !== g.i) throw httpErr(409, 'wrong question');
+    const q = g.qs[g.i]; const ms = t - g.shownAt; const right = Number(choice) === q.answer; const tooFast = right && ms < MIN_ANSWER_MS;
+    const pts = right && !tooFast ? geniusPoints(ms) : 0;
+    g.score += pts; if (pts) g.correct++; g.i++; g.shownAt = t;
+    const res = { right, tooFast, points: pts, speed: pts ? pts - 5000 : 0, answer: q.answer, score: g.score };
+    if (g.i >= g.qs.length) { const fin = await geniusFinish(uid, g); return Object.assign(res, { done: true, correct: g.correct, total: g.qs.length }, fin); }
+    await store.set(key, g, 2 * 86400);
+    return Object.assign(res, { next: { i: g.i, question: strip(g.qs[g.i]) }, deadline: g.deadline });
+  }
+  async function geniusFinish(uid, g) {
+    if (g.done) return {};
+    g.done = true; await store.set('gq:' + g.day + ':' + uid, g, 2 * 86400);
+    if (!g.score) return { gained: 0, took: [] };
+    const { took } = await addPoints(uid, g.school, g.score, g.group); // counts in full, outside the replay limit
+    const tk = 'tday:' + g.day + ':' + uid; await store.incr(tk, g.score); await store.expire(tk, 2 * 86400);
+    return { gained: g.score, took };
   }
 
   // ---------- scores and rankings ----------
   const periods = () => [weekOf(now()), seasonOf(now())];
+  // Fight for 1st place: when a school takes 1st in its district (this week), or a player takes 1st inside
+  // their school, the one who lost it hears about it (the bot sends the message, at most once a day each).
+  const listeners = [];
+  function onEvent(fn) { listeners.push(fn); }
+  function emit(ev) { for (const fn of listeners) Promise.resolve().then(() => fn(ev)).catch((e) => console.warn('[event]', e.message)); }
+  const leaderOf = async (key) => { const r = await store.zrange(key, 0, 0); return r[0] ? r[0][0] : null; };
   async function addPoints(uid, schoolId, pts, group) {
-    const s = await school(schoolId); if (!s) return;
+    const s = await school(schoolId); if (!s) return { took: [] };
+    const took = [];
+    { // the player's Telegram groups (weekly group ranking)
+      const u = await store.get('u:' + uid); const per = weekOf(now());
+      for (const c of (u && u.chats) || []) { await store.zincr('cp:' + per + ':' + c, pts, String(uid)); await store.expire('cp:' + per + ':' + c, WEEK_TTL); }
+    }
+    { // today's duel score
+      const day = dayOf(now());
+      await store.incr('dsum:' + day + ':' + schoolId, pts); await store.expire('dsum:' + day + ':' + schoolId, 3 * 86400);
+      if (await store.add('dpl:' + day + ':' + schoolId + ':' + uid, 1, 3 * 86400)) { await store.incr('dn:' + day + ':' + schoolId); await store.expire('dn:' + day + ':' + schoolId, 3 * 86400); }
+    }
     for (const per of periods()) {
       const isWeek = per[0] === 'w';
       if (group) await addGroupPoints(per, s, uid, group, pts, isWeek);
-      await store.zincr('m:' + per + ':' + schoolId, pts, String(uid));           // player inside the school
+      const mKey = 'm:' + per + ':' + schoolId;
+      const topBefore = isWeek ? await leaderOf(mKey) : null;
+      await store.zincr(mKey, pts, String(uid));           // player inside the school
+      if (isWeek && topBefore && topBefore !== String(uid) && (await leaderOf(mKey)) === String(uid)) {
+        took.push('school'); emit({ type: 'playerTop', uid: String(uid), lost: topBefore, school: schoolId });
+      }
       const sum = await store.incr('sum:' + per + ':' + schoolId, pts);
       let n;
       if (await store.add('pl:' + per + ':' + schoolId + ':' + uid, 1, isWeek ? WEEK_TTL : 400 * 86400)) n = await store.incr('n:' + per + ':' + schoolId);
       else n = Number(await store.get('n:' + per + ':' + schoolId)) || 1;
       const rating = Math.round((sum / (n + RATING_K)) * 10) / 10;
       for (const lb of boards(per, s)) {
+        const before = isWeek ? await leaderOf(lb) : null;
         await store.zadd(lb, rating, schoolId);
         if (isWeek && n === 1) await store.expire(lb, WEEK_TTL).catch(() => {});
+        if (isWeek && before !== schoolId && (await leaderOf(lb)) === schoolId) {
+          const scope = /:d\d+$/.test(lb) ? 'district' : /:r\d+$/.test(lb) ? 'region' : 'country';
+          took.push(scope);
+          if (before && scope === 'district') emit({ type: 'schoolTop', school: schoolId, lost: before, by: String(uid) });
+        }
       }
       if (isWeek && n === 1) for (const k of ['m:', 'sum:', 'n:']) await store.expire(k + per + ':' + schoolId, WEEK_TTL).catch(() => {});
     }
+    return { took };
   }
+  // bonus points for a whole school (daily duel win): raises its total without adding a player
+  async function schoolBonus(schoolId, pts) {
+    const s = await school(schoolId); if (!s) return;
+    for (const per of periods()) {
+      const n = Number(await store.get('n:' + per + ':' + schoolId)) || 0; if (!n) continue; // nobody played this period yet
+      const sum = await store.incr('sum:' + per + ':' + schoolId, pts);
+      const rating = Math.round((sum / (n + RATING_K)) * 10) / 10;
+      for (const lb of boards(per, s)) await store.zadd(lb, rating, schoolId);
+    }
+  }
+
+  // ---------- daily duel: each school meets the school next to it in its district's weekly ranking ----------
+  async function duelScore(day, id) {
+    const [sum, n] = await store.getMany(['dsum:' + day + ':' + id, 'dn:' + day + ':' + id]);
+    const players = Number(n) || 0; return { players, score: Math.round(((Number(sum) || 0) / (players + DUEL_K)) * 10) / 10 };
+  }
+  async function buildDuels(day, s) {
+    const k = s.kind === 'u' ? 'u' : 's';
+    if (!(await store.add('duelb:' + day + ':' + k + ':d' + s.d, 1, 3 * 86400))) return;
+    let rows = await store.zrange('lb:' + weekOf(now()) + ':' + k + ':d' + s.d, 0, 999);
+    if (rows.length < 2) rows = await store.zrange('lb:' + seasonOf(now()) + ':' + k + ':d' + s.d, 0, 999); // early Monday: last ranking of the season
+    const ids = rows.map((r) => r[0]);
+    for (let i = 0; i + 1 < ids.length; i += 2) {
+      await store.add('duel:' + day + ':' + ids[i], ids[i + 1], 3 * 86400); await store.add('duel:' + day + ':' + ids[i + 1], ids[i], 3 * 86400);
+    }
+    if (ids.length % 2 === 1 && ids.length >= 3) await store.add('duel:' + day + ':' + ids[ids.length - 1], ids[ids.length - 2], 3 * 86400); // the odd one out meets the school above
+  }
+  async function settleDuel(day, id) {
+    const rival = await store.get('duel:' + day + ':' + id); if (!rival) return null;
+    const pair = [id, rival].sort().join('|');
+    if (await store.add('dset:' + day + ':' + pair, 1, 3 * 86400)) {
+      const [a, b] = [await duelScore(day, id), await duelScore(day, rival)];
+      const winner = a.score > b.score ? id : b.score > a.score ? rival : null;
+      if (winner) await schoolBonus(winner, DUEL_BONUS);
+      await store.set('dres:' + day + ':' + id, { rival, mine: a.score, theirs: b.score, result: winner === id ? 'won' : winner ? 'lost' : 'tie' }, 3 * 86400);
+      if ((await store.get('duel:' + day + ':' + rival)) === id) await store.set('dres:' + day + ':' + rival, { rival: id, mine: b.score, theirs: a.score, result: winner === rival ? 'won' : winner ? 'lost' : 'tie' }, 3 * 86400);
+    }
+    return store.get('dres:' + day + ':' + id);
+  }
+  async function duelOf(schoolId) {
+    const s = await school(schoolId); if (!s) return null;
+    const day = dayOf(now()); const yday = yesterday(day);
+    const last = await settleDuel(yday, schoolId);
+    let rivalId = await store.get('duel:' + day + ':' + schoolId);
+    if (!rivalId) { await buildDuels(day, s); rivalId = await store.get('duel:' + day + ':' + schoolId); }
+    const out = { bonus: DUEL_BONUS, yesterday: null, rival: null };
+    if (last) { const r = await school(last.rival); out.yesterday = Object.assign({}, last, { rivalName: r ? r.name : '' }); }
+    if (rivalId) {
+      const r = await school(rivalId); const [a, b] = [await duelScore(day, schoolId), await duelScore(day, rivalId)];
+      out.rival = { id: rivalId, name: r ? r.name : '', district: r ? r.district : '' }; out.mine = a; out.theirs = b;
+    }
+    return out;
+  }
+
+  // ---------- Telegram groups: a class or course group plays together and sees its own weekly ranking ----------
+  async function saveChat(chat) { if (chat && chat.id) await store.set('chat:' + chat.id, { id: String(chat.id), title: String(chat.title || '').slice(0, 80), at: now() }, 400 * 86400); }
+  async function chatInfo(chatId) { return store.get('chat:' + chatId); }
+  async function joinChat(uid, chatId) {
+    const u = await getUser(uid); if (!u) return null; chatId = String(chatId);
+    const chats = (u.chats || []).filter((c) => c !== chatId); chats.unshift(chatId); u.chats = chats.slice(0, 5);
+    await saveUser(u); await store.zadd('cm:' + chatId, now(), String(uid));
+    return chatInfo(chatId);
+  }
+  async function chatTop(chatId, limit) {
+    const rows = (await store.zrange('cp:' + weekOf(now()) + ':' + chatId, 0, 49)).filter((r) => r[1] > 0);
+    const users = await store.getMany(rows.map((r) => 'u:' + r[0]));
+    const schools = {}; const players = [];
+    for (let i = 0; i < rows.length; i++) {
+      const u = users[i] || {}; const s = u.school ? await school(u.school) : null;
+      if (i < (limit || 10)) players.push({ rank: i + 1, name: u.name || '—', school: s ? s.name : '', points: rows[i][1] });
+      if (s) { schools[s.id] = schools[s.id] || { name: s.name, points: 0, players: 0 }; schools[s.id].points += rows[i][1]; schools[s.id].players++; }
+    }
+    return { players, schools: Object.values(schools).sort((a, b) => b.points - a.points).slice(0, 5), members: await store.zcard('cm:' + chatId) };
+  }
+
+  // players of a school who played this week (for "your school lost 1st place" messages)
+  async function weekPlayers(schoolId, limit) { return (await store.zrange('m:' + weekOf(now()) + ':' + schoolId, 0, (limit || 300) - 1)).map((r) => r[0]); }
   // classes inside a school, faculties inside a university; for universities also a national board per field of study
   async function addGroupPoints(per, s, uid, group, pts, isWeek) {
     const base = per + ':' + s.id + ':' + group;
@@ -279,11 +482,11 @@ function makeLeague({ store, dir, now }) {
     if (s.kind === 'u') {
       const { list, custom } = await facultiesOf(s.id);
       const m = /^([fc])(\d+)$/.exec(group);
-      ok = group === 'teach' || group === 'other' || (m && (m[1] === 'f' ? list : custom)[+m[2]] != null);
+      ok = group === 'teach' || group === 'other' || group === 'found' || (m && (m[1] === 'f' ? list : custom)[+m[2]] != null);
     } else ok = SCHOOL_GROUPS.includes(group);
     if (!ok) throw httpErr(400, 'bad group');
-    u.group = group;
-    u.course = s.kind === 'u' && group !== 'teach' && Number(course) >= 1 && Number(course) <= 6 ? Number(course) : null;
+    u.group = group; if (s.kind === 'u') u.facv = 2;
+    u.course = s.kind === 'u' && group !== 'teach' && group !== 'found' && Number(course) >= 1 && Number(course) <= 6 ? Number(course) : null;
     await saveUser(u);
     return u;
   }
@@ -330,7 +533,8 @@ function makeLeague({ store, dir, now }) {
     const per = periodKey(periodName);
     const rows = await store.zrange('m:' + per + ':' + schoolId, 0, (limit || 30) - 1);
     const users = await store.getMany(rows.map((r) => 'u:' + r[0]));
-    return rows.map((r, i) => ({ rank: i + 1, id: r[0], name: (users[i] && users[i].name) || '—', group: (users[i] && users[i].group) || null, course: (users[i] && users[i].course) || null, points: r[1] }));
+    const today = dayOf(now()); const yd = yesterday(today);
+    return rows.map((r, i) => { const u = users[i] || {}; return { rank: i + 1, id: r[0], name: u.name || '—', group: u.group || null, course: u.course || null, points: r[1], streak: u.lastDay === today || u.lastDay === yd ? u.streak || 0 : 0, founder: !!u.founder || (!!u.created && u.created < PUSH.start) }; });
   }
   async function myRankInSchool(uid, schoolId, periodName) {
     const per = periodKey(periodName); const key = 'm:' + per + ':' + schoolId;
@@ -407,6 +611,28 @@ function makeLeague({ store, dir, now }) {
     return req;
   }
   async function myRequest(uid) { const id = await store.get('reqby:' + uid); return id ? store.get('req:' + id) : null; }
+
+  // ---------- launch push: founders counter, invite badge ----------
+  async function pushState(u) {
+    if (u.founder == null && (u.created || 0) < PUSH.start) { u.founder = true; await saveUser(u); } // played before the push started
+    const users = Number(await store.get('cnt:users')) || 0;
+    const friends = Math.round((await store.zscore('invplay', String(u.id))) || 0);
+    const joined = Math.round((await store.zscore('inv:all', String(u.id))) || 0);
+    return { users, founders: PUSH.founders, left: Math.max(0, PUSH.founders - users), founder: u.founder || null, friends, joined, need: PUSH.ambassador, ambassador: friends >= PUSH.ambassador, end: PUSH.end, live: now() < PUSH.end };
+  }
+  // owner's view of the 100-player challenge: real players who joined since the push started
+  async function challenge() {
+    const ids = (await store.keys('u:')).filter((k) => /^u:\d+$/.test(k));
+    const users = (await store.getMany(ids)).filter(Boolean).filter((u) => (u.created || 0) >= PUSH.start);
+    const out = { start: PUSH.start, end: PUSH.end, goal: 100, joined: users.length, played: 0, withSchool: 0, src: {}, byDay: {} };
+    for (const u of users) {
+      if (u.played || u.lastDay) out.played++;
+      if (u.school) out.withSchool++;
+      out.src[u.src || 'self'] = (out.src[u.src || 'self'] || 0) + 1;
+      const d = dayOf(u.created); out.byDay[d] = (out.byDay[d] || 0) + 1;
+    }
+    return out;
+  }
 
   // ---------- owner stats ----------
   // Players from before this was tracked are counted once from their saved records (runs one time).
@@ -487,7 +713,10 @@ function makeLeague({ store, dir, now }) {
 
   return {
     dir, school, describe, loadCustom, getUser, saveUser, ensureUser, join, playState, start, answer, finish, addPoints,
-    rankInfo, top, members, groupBoard, fieldTop, setGroup, facultiesOf, customFac, requestFaculty, myRankInSchool, derby, requestSchool, pendingRequests, decide, myRequest, stats, backfillStats, parseRef, setHeard, countShare,
+    pushState, challenge, PUSH,
+    rankInfo, top, members, groupBoard, fieldTop, setGroup, facultiesOf, customFac, requestFaculty, myRankInSchool, derby, requestSchool, pendingRequests, decide, myRequest, stats, backfillStats, onEvent, weekPlayers, duelOf, settleDuel, schoolBonus, geniusState, geniusStart, geniusAnswer, saveChat, chatInfo, joinChat, chatTop, parseRef, setHeard, countShare,
+    STREAK_BONUS, HARD_X, DUEL_BONUS,
+    dayOfTs: (ts) => dayOf(ts), hourNow: () => tashkent(now()).getUTCHours(),
     dayOf: () => dayOf(now()), weekOf: () => weekOf(now()), seasonOf: () => seasonOf(now()),
     custom: async () => (await loadCustom()).map((s) => [s.id, s.name, s.d, s.kind, s.own])
   };
@@ -496,4 +725,4 @@ function makeLeague({ store, dir, now }) {
 function cleanName(n) { return String(n || 'Player').replace(/[<>\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || 'Player'; }
 function httpErr(code, msg) { const e = new Error(msg); e.status = code; return e; }
 
-module.exports = { SOURCES, HEARD, SHARES, SCHOOL_GROUPS, UNI_GROUPS, FIELDS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };
+module.exports = { pushConfig, PUSH_DEFAULT, REPLAY_CAP, STREAK_BONUS, DUEL_BONUS, SOURCES, HEARD, SHARES, SCHOOL_GROUPS, UNI_GROUPS, FIELDS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };
