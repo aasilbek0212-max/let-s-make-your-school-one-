@@ -40,8 +40,8 @@ async function main() {
   const a = makeSet('2026-12-21', '1'), b = makeSet('2026-12-21', '1'), c2 = makeSet('2026-12-21', '2');
   assert.deepStrictEqual(a, b); assert.notDeepStrictEqual(a, c2);
   assert(a.every((q) => q.q.uz && q.q.ru && q.choices.every((ch) => ch.uz && ch.ru)));
-  assert.strictEqual(pointsFor(1000), 20); assert.strictEqual(pointsFor(7000), 15); assert.strictEqual(pointsFor(12000), 10); assert.strictEqual(pointsFor(20000), 10);
-  assert.strictEqual(pointsFor(7000, 'A'), 17); // classes 1-4 get more time for the speed bonus
+  assert.strictEqual(pointsFor(1000), 2000); assert.strictEqual(pointsFor(7000), 1500); assert.strictEqual(pointsFor(12000), 1000); assert.strictEqual(pointsFor(20000), 1000);
+  assert.strictEqual(pointsFor(7000, 'A'), 1700); // classes 1-4 get more time for the speed bonus
   ok('daily questions: same for one player, different between players, Uzbek and Russian');
   const { makeRound } = require('./challenges');
   for (const lv of ['A', 'B', 'C', 'D', 'U']) { const rr = makeRound('2026-12-21', 'x', lv, []); assert.strictEqual(rr.length, 10); assert(new Set(rr.filter((q) => q.subj).map((q) => q.subj)).size >= 5, 'mixes subjects'); }
@@ -121,7 +121,7 @@ async function main() {
   assert.strictEqual(res2._st.round, 2); assert.strictEqual(res2.score, 0); assert.strictEqual(res2.best, full1); assert(!res2._p.qs.some((q) => q.hard), 'one hard question a day'); assert.strictEqual(res2.gained, 0);
   assert(!res2._p.qs.some((q) => q.id && ids1.includes(q.id)), 'no repeated questions in later rounds');
   let st = (await call('/api/play/start', {}, 101)).body; assert.strictEqual(st.status, 'done'); assert.strictEqual(st.best, full1);
-  ok('unlimited rounds: new questions each round, only the best round counts for the team');
+  ok('unlimited rounds: new questions each round; a round with no right answers adds nothing');
 
   await call('/api/me', {}, 102); await call('/api/join', { school: andijon12[0] }, 102); await call('/api/group', { group: 'g9' }, 102);
   res = await playRound(102, { fast: true });
@@ -143,13 +143,27 @@ async function main() {
   assert.strictEqual(team.groups[0].group, 'g9');
   const team3 = (await call('/api/team', {}, 103)).body; assert.strictEqual(team3.week.district.rank, 2); assert(team3.derby.diff < 0);
   // a better round later adds only the difference
-  res = await playRound(103, { again: true }); assert.strictEqual(res.newBest, true); assert.strictEqual(res.gained, worth(res._p) - first103);
-  const team3b = (await call('/api/team', {}, 103)).body; assert.strictEqual(team3b.week.sum, worth(res._p));
-  ok('school rating = points ÷ (players + 10), class contest, derby; a better round adds only the difference');
+  res = await playRound(103, { again: true }); assert.strictEqual(res.newBest, true); assert.strictEqual(res.counted, 'perfect'); assert.strictEqual(res.gained, worth(res._p));
+  const team3b = (await call('/api/team', {}, 103)).body; assert.strictEqual(team3b.week.sum, first103 + worth(res._p));
+  ok('school rating = points ÷ (players + 10), class contest, derby; an all-right replay adds its full score');
+
+  // replays: half points, all-right replays full, at most 40,000 a day from replays
+  const sumOf = async (uid) => (await call('/api/team', {}, uid)).body.week.sum;
+  let before101 = await sumOf(101); // round 1 (full) and round 2 (all wrong: 0) so far
+  res = await playRound(101, { again: true, wrongEvery: 2 }); // 5 right out of 10
+  assert.strictEqual(res.counted, 'half'); assert.strictEqual(res.gained, Math.round(worth(res._p, 2) / 2));
+  assert.strictEqual(await sumOf(101), before101 + res.gained); let repUsed = res.gained;
+  res = await playRound(101, { again: true }); assert.strictEqual(res.counted, 'perfect'); assert.strictEqual(res.gained, worth(res._p)); repUsed += res.gained;
+  assert.strictEqual(res.replayLeft, 40000 - repUsed);
+  res = await playRound(101, { again: true }); assert.strictEqual(res.capped, true); assert.strictEqual(res.gained, 40000 - repUsed); assert.strictEqual(res.replayLeft, 0);
+  before101 = await sumOf(101);
+  res = await playRound(101, { again: true }); assert.strictEqual(res.gained, 0); assert.strictEqual(res.capped, true); assert.strictEqual(await sumOf(101), before101);
+  st = (await call('/api/play/start', {}, 101)).body; assert.strictEqual(st.replayLeft, 0); assert(st.teamToday > 40000);
+  ok('replays: round 1 counts in full, later rounds half (all right: full), replays add at most 40,000 a day');
 
   // universities: real faculties from faculties.json
   const facs = require('./faculties.json');
-  const fields = {}; for (const [uid, list] of Object.entries(facs)) list.forEach(([n, f], i) => { (fields[f] = fields[f] || []).push([uid, i]); });
+  const fields = {}; for (const [uid, list] of Object.entries(facs).filter(([k]) => /^u\d+$/.test(k))) list.forEach(([n, f], i) => { (fields[f] = fields[f] || []).push([uid, i]); });
   const shared = Object.entries(fields).find(([f, l]) => new Set(l.map((x) => x[0])).size >= 2);
   const [fld, pairs] = shared; const uA = pairs[0]; const uB = pairs.find((x) => x[0] !== uA[0]);
   const otherFac = facs[uA[0]].findIndex((x) => x[1] !== fld);
@@ -169,8 +183,49 @@ async function main() {
   const sch = (await call('/api/rank', { period: 'week', kind: 's', scope: 'all' }, 201)).body; assert(sch.rows.every((r) => r.id[0] === 's'));
   const fr = (await call('/api/fieldrank', { period: 'week', field: fld }, 201)).body;
   assert.strictEqual(fr.rows.length, 2); assert(fr.rows.every((r) => r.players === 1));
-  r = await fetch(base + '/faculties.json'); assert.strictEqual(Object.keys(await r.json()).length, Object.keys(facs).length);
-  ok(`universities: real faculties (${Object.keys(facs).length} universities), faculty contest, national ranking by field (${fld})`);
+  r = await fetch(base + '/faculties.json'); assert.strictEqual(Object.keys(await r.json()).length, Object.keys(facs).length); const nFac = Object.keys(facs).filter((k) => /^u\d+$/.test(k)).length;
+  ok(`universities: real faculties (${nFac} universities), faculty contest, national ranking by field (${fld})`);
+
+  // students get questions from their own field of study only
+  const MATH_KINDS = new Set(['quant', 'logic', 'percent', 'sequence', 'missing', 'compare', 'odd', 'shop']);
+  assert(ru._p.qs.every((q) => q.subj === fld || MATH_KINDS.has(q.kind)), 'only ' + fld + ' questions: ' + ru._p.qs.map((q) => q.subj || q.kind).join(','));
+  assert(ru._p.qs.filter((q) => q.subj === fld).length >= 7);
+  const facAll = require('./bank-fields.json'); assert(Object.keys(facAll).length === 12 && Object.values(facAll).every((l) => l.length >= 40));
+  // Foundation year: its own questions
+  await call('/api/me', {}, 211); await call('/api/join', { school: uA[0] }, 211);
+  assert.strictEqual((await call('/api/play/start', {}, 211)).status, 428, 'university students pick their faculty first');
+  me = (await call('/api/group', { group: 'found', course: 3 }, 211)).body; assert.strictEqual(me.user.group, 'found'); assert.strictEqual(me.user.course, null);
+  const rf = await playRound(211); assert.strictEqual(rf._p.level, 'F'); assert(rf._p.qs.every((q) => q.subj === 'found' || MATH_KINDS.has(q.kind)));
+  ok(`faculty questions: a ${fld} student gets only ${fld} questions; Foundation year has its own; 12 fields, ${Object.values(facAll).reduce((a, l) => a + l.length, 0)} questions`);
+
+  // no repeated questions: rounds over several days never repeat a question until the set is used up
+  const clockSaved = clock; const seenIds = new Set(); let repeats = 0;
+  for (let d = 0; d < 3; d++) {
+    for (let k = 0; k < 3; k++) {
+      const rr = await playRound(211, { again: true });
+      for (const q of rr._p.qs) { if (q.hard) continue; if (seenIds.has(q.id)) repeats++; seenIds.add(q.id); }
+    }
+    clock += 86400000;
+  }
+  assert.strictEqual(repeats, 0, 'no question repeats for the same player'); assert(seenIds.size >= 85);
+  clock = clockSaved;
+  ok(`no repeats: ${seenIds.size} different questions in 9 rounds over 3 days for one player`);
+
+  // Daho 5: five very hard questions once a day, after the first round, worth a lot
+  await call('/api/me', {}, 212); await call('/api/join', { school: uA[0] }, 212); await call('/api/group', { group: 'f' + uA[1], course: 1 }, 212);
+  assert.strictEqual((await call('/api/genius/start', {}, 212)).status, 423, 'locked until the first round');
+  me = (await call('/api/me', {}, 212)).body; assert.strictEqual(me.genius.status, 'locked');
+  await playRound(212);
+  const sumG = (await call('/api/team', {}, 212)).body.week.sum;
+  let gs = (await call('/api/genius/start', {}, 212)).body; assert.strictEqual(gs.status, 'playing'); assert.strictEqual(gs.total, 5); assert.strictEqual(gs.seconds, 100);
+  const gq = await store.get('gq:' + dayOf(clock) + ':212'); assert(gq.qs.every((q) => /^gs:/.test(q.id)));
+  let gr; for (let i = 0; i < 5; i++) { clock += 3000; gr = (await call('/api/genius/answer', { i, c: gq.qs[i].answer }, 212)).body; }
+  assert.strictEqual(gr.done, true); assert.strictEqual(gr.correct, 5); assert.strictEqual(gr.score, 50000); assert.strictEqual(gr.gained, 50000);
+  assert.strictEqual((await call('/api/team', {}, 212)).body.week.sum, sumG + 50000);
+  gs = (await call('/api/genius/start', {}, 212)).body; assert.strictEqual(gs.status, 'done', 'once a day');
+  const { geniusRound } = require('./challenges'); assert(geniusRound('2026-12-21', 'A').every((q) => /^gj:/.test(q.id)), 'classes 1-7 get their own Daho 5');
+  assert.notDeepStrictEqual(geniusRound('2026-12-21', 'C').map((q) => q.id), geniusRound('2026-12-22', 'C').map((q) => q.id));
+  ok('Daho 5: opens after the first round, 5 very hard questions, 10,000 each with speed, once a day, all to the team');
 
   // a university with no faculty list yet: the student adds theirs, the owner approves
   const noFac = dir.list.find((x) => x[3] === 'u' && !facs[x[0]]);
@@ -368,16 +423,16 @@ async function main() {
   c4 += 86400000; // Tuesday
   du = await L4.duelOf(andijon12[0]);
   assert.strictEqual(du.yesterday.result, 'won'); assert.strictEqual((await L4.duelOf(andijon13[0])).yesterday.result, 'lost');
-  assert.strictEqual(Number(await store4.get('sum:' + wk4 + ':' + andijon12[0])), sumBefore + 100);
-  await L4.duelOf(andijon12[0]); assert.strictEqual(Number(await store4.get('sum:' + wk4 + ':' + andijon12[0])), sumBefore + 100, 'the duel bonus is paid once');
-  ok('daily duel: each school meets its neighbour in the district ranking; the winner gets +100 once');
+  assert.strictEqual(Number(await store4.get('sum:' + wk4 + ':' + andijon12[0])), sumBefore + 10000);
+  await L4.duelOf(andijon12[0]); assert.strictEqual(Number(await store4.get('sum:' + wk4 + ':' + andijon12[0])), sumBefore + 10000, 'the duel bonus is paid once');
+  ok('daily duel: each school meets its neighbour in the district ranking; the winner gets +10,000 once');
 
   r4 = await play4(201); assert(!r4.streakBonus);
   c4 += 86400000; c4 = Date.parse('2026-12-30T06:00:00Z'); // Wednesday
-  r4 = await play4(201); assert.deepStrictEqual(r4.streakBonus, { days: 3, points: 20 });
+  r4 = await play4(201); assert.deepStrictEqual(r4.streakBonus, { days: 3, points: 2000 });
   const me4 = await L4.getUser('201'); assert.strictEqual(me4.streak, 3);
   const mem4 = await L4.members(andijon12[0], 'week'); assert.strictEqual(mem4[0].streak, 3);
-  ok('streak: 3 days in a row gives +20 for the team (then +50 at 7 days, +200 at 30)');
+  ok('streak: 3 days in a row gives +2,000 for the team (then +5,000 at 7 days, +20,000 at 30)');
 
   sent.length = 0;
   assert.strictEqual(await app4.bot.remindIfDue(), null, 'no reminders before 18:00');
@@ -436,6 +491,42 @@ async function main() {
   assert.strictEqual((await fetch(b4 + '/cron?job=remind&key=wrong')).status, 403);
   srv4.close();
   ok('update announcement: owner writes it in the bot (/announce) or on /admin, sees a preview, sends once to every player');
+
+  // ---------- Telegram groups ----------
+  sent.length = 0;
+  const grp = { id: -1001234567, type: 'supergroup', title: '9-B sinf' };
+  await app2.bot.handle({ my_chat_member: { chat: grp, from: { id: 600, first_name: 'Dilnoza' }, old_chat_member: { status: 'left', user: { id: 1 } }, new_chat_member: { status: 'member', user: { id: 1, is_bot: true } } } });
+  const wel = sent.find((x) => x.body.chat_id === grp.id); assert(wel && /guruhga qo'shildi/.test(wel.body.text));
+  const playUrl = wel.body.reply_markup.inline_keyboard[0][0].url; assert(playUrl.endsWith('?start=g' + grp.id), playUrl);
+  sent.length = 0;
+  await app2.bot.handle({ message: { chat: { id: 600, type: 'private' }, from: { id: 600, first_name: 'Dilnoza' }, text: '/start g' + grp.id } });
+  assert(sent.some((x) => /9-B sinf/.test(x.body.text)), 'joined the group ranking');
+  await app2.bot.handle({ message: { chat: { id: 801, type: 'private' }, from: { id: 801, first_name: 'Aziz' }, text: '/start g' + grp.id } });
+  assert.strictEqual((await app2.league.getUser('801')).src, 'group'); assert.deepStrictEqual((await app2.league.getUser('801')).chats, [String(grp.id)]);
+  await app2.league.addPoints('600', andijon12[0], 1500, 'g8');
+  sent.length = 0;
+  await app2.bot.handle({ message: { chat: grp, from: { id: 600, first_name: 'Dilnoza' }, text: '/top@TestLeagueBot' } });
+  assert(sent.length === 1 && /Dilnoza/.test(sent[0].body.text) && /1 500/.test(sent[0].body.text), sent[0] && sent[0].body.text);
+  sent.length = 0;
+  await app2.bot.handle({ message: { chat: grp, from: { id: 600, first_name: 'Dilnoza' }, text: '/top@SomeOtherBot' } });
+  await app2.bot.handle({ message: { chat: grp, from: { id: 600, first_name: 'Dilnoza' }, text: 'salom hammaga' } });
+  assert.strictEqual(sent.length, 0, 'the bot stays quiet in groups unless called');
+  await app2.bot.handle({ callback_query: { id: 'g1', from: { id: 802, first_name: 'X' }, data: 'gtop', message: { chat: grp, message_id: 5 } } });
+  assert(sent.some((x) => x.body.chat_id === grp.id && /Dilnoza/.test(x.body.text))); assert.strictEqual(await app2.league.getUser('802'), null, 'tapping in a group creates no player');
+  ok('Telegram groups: welcome with a Play button, players join the group ranking, /top shows it');
+
+  // faculty lists were corrected: a student's old faculty moves to the same faculty in the new list
+  const oldMap = require('./faculties.json')._old; const uniOld = Object.keys(oldMap).find((k) => oldMap[k].length && require('./faculties.json')[k].some((x) => x[0].toLowerCase() === oldMap[k][oldMap[k].length - 1].toLowerCase()));
+  if (uniOld) {
+    const oi = oldMap[uniOld].length - 1; const ni = require('./faculties.json')[uniOld].findIndex((x) => x[0].toLowerCase() === oldMap[uniOld][oi].toLowerCase());
+    await store2.set('u:900', { id: '900', name: 'Old', lang: 'uz', school: uniOld, group: 'f' + oi });
+    assert.strictEqual((await app2.league.getUser('900')).group, 'f' + ni);
+  }
+  const uniGone = Object.keys(oldMap).find((k) => oldMap[k].some((n) => !require('./faculties.json')[k].some((x) => x[0].toLowerCase() === n.toLowerCase())));
+  const gi = oldMap[uniGone].findIndex((n) => !require('./faculties.json')[uniGone].some((x) => x[0].toLowerCase() === n.toLowerCase()));
+  await store2.set('u:901', { id: '901', name: 'Old2', lang: 'uz', school: uniGone, group: 'f' + gi });
+  assert.strictEqual((await app2.league.getUser('901')).group, null, 'a faculty that is not in the new list asks the student to pick again');
+  ok('corrected faculty lists: earlier choices move to the same faculty, or the student is asked to pick again');
 
   // ---------- database safety: every command stays inside "sl:" ----------
   const cmds = [];

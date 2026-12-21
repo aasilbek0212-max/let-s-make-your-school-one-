@@ -25,9 +25,9 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
   const send = (chat, text, extra) => api('sendMessage', Object.assign({ chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true }, extra || {}));
 
   bot.setup = async function () {
-    const me = await api('getMe'); bot.username = me.username;
+    const me = await api('getMe'); bot.username = me.username; bot.id = me.id;
     if (publicUrl) {
-      await api('setWebhook', { url: publicUrl + '/tg/hook', secret_token: hookSecret, allowed_updates: ['message', 'callback_query', 'inline_query'] });
+      await api('setWebhook', { url: publicUrl + '/tg/hook', secret_token: hookSecret, allowed_updates: ['message', 'callback_query', 'inline_query', 'my_chat_member'] });
       await api('setChatMenuButton', { menu_button: { type: 'web_app', text: '🏆', web_app: { url: appUrl() } } }).catch(() => {});
     }
     for (const lang of ['uz', 'ru']) {
@@ -35,6 +35,9 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
         ? [{ command: 'start', description: 'Открыть игру' }, { command: 'lang', description: 'Сменить язык' }, { command: 'remind', description: 'Напоминание вкл/выкл' }, { command: 'help', description: 'Как играть' }]
         : [{ command: 'start', description: "O'yinni ochish" }, { command: 'lang', description: "Tilni o'zgartirish" }, { command: 'remind', description: 'Eslatma yoqish/o\'chirish' }, { command: 'help', description: "Qanday o'ynash" }];
       await api('setMyCommands', lang === 'uz' ? { commands: c } : { commands: c, language_code: lang }).catch(() => {});
+      // in groups: play and the group's ranking
+      const g = lang === 'ru' ? [{ command: 'play', description: 'Играть' }, { command: 'top', description: 'Рейтинг группы за неделю' }] : [{ command: 'play', description: "O'ynash" }, { command: 'top', description: 'Guruh reytingi (hafta)' }];
+      await api('setMyCommands', Object.assign({ commands: g, scope: { type: 'all_group_chats' } }, lang === 'uz' ? {} : { language_code: lang })).catch(() => {});
     }
     await api('setMyDescription', { description: texts.NAME.uz + '\n\n' + t('uz', 'tagline') }).catch(() => {});
     await api('setMyDescription', { description: texts.NAME.ru + '\n\n' + t('ru', 'tagline'), language_code: 'ru' }).catch(() => {});
@@ -46,16 +49,56 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
     if (upd.message) return onMessage(upd.message);
     if (upd.callback_query) return onCallback(upd.callback_query);
     if (upd.inline_query) return onInline(upd.inline_query);
+    if (upd.my_chat_member) return onChatMember(upd.my_chat_member);
   };
 
+  // ---------- Telegram groups ----------
+  const isGroup = (chat) => chat && (chat.type === 'group' || chat.type === 'supergroup');
+  const groupButtons = (lang, chatId) => ({ inline_keyboard: [[{ text: t(lang, 'grpPlay'), url: `https://t.me/${bot.username}?start=g${chatId}` }], [{ text: t(lang, 'grpTop'), callback_data: 'gtop' }]] });
+  async function onChatMember(cm) {
+    const st = cm.new_chat_member && cm.new_chat_member.status; const me = cm.new_chat_member && cm.new_chat_member.user;
+    if (!isGroup(cm.chat) || !me || (bot.id && me.id !== bot.id) || !['member', 'administrator'].includes(st)) return;
+    const old = cm.old_chat_member && cm.old_chat_member.status; if (['member', 'administrator'].includes(old)) return; // was already there
+    await league.saveChat(cm.chat);
+    const u = cm.from ? await league.getUser(cm.from.id) : null; const lang = (u && u.lang) || 'uz';
+    await send(cm.chat.id, t(lang, 'grpWelcome', { app: esc(texts.NAME[lang]) }), { reply_markup: groupButtons(lang, cm.chat.id) }).catch(() => {});
+  }
+  async function groupTopText(lang, chat) {
+    const info = (await league.chatInfo(chat.id)) || { title: chat.title || '' };
+    const top = await league.chatTop(chat.id, 10); const n = (x) => String(Math.round(x)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    const L = [t(lang, 'grpTopTitle', { title: esc(info.title || chat.title || '') }), ''];
+    if (!top.players.length) L.push(t(lang, 'grpTopEmpty'));
+    else {
+      const medal = ['🥇', '🥈', '🥉'];
+      top.players.forEach((p) => L.push(`${medal[p.rank - 1] || p.rank + '.'} ${esc(p.name)}${p.school ? ' · ' + esc(p.school) : ''} — <b>${n(p.points)}</b>`));
+      if (top.schools.length > 1) { L.push('', t(lang, 'grpSchools')); top.schools.forEach((s, i) => L.push(`${i + 1}. ${esc(s.name)} — ${n(s.points)}`)); }
+    }
+    return L.join('\n');
+  }
+  async function onGroupMessage(m) {
+    const text = (m.text || '').trim(); const cmd = (/^\/(\w+)(@(\w+))?/.exec(text) || []);
+    if (!cmd[1] || (cmd[3] && bot.username && cmd[3].toLowerCase() !== bot.username.toLowerCase())) return;
+    const u = await league.getUser(m.from.id); const lang = (u && u.lang) || (/^ru/i.test(m.from.language_code || '') ? 'ru' : 'uz');
+    await league.saveChat(m.chat);
+    if (['start', 'play', 'oyin', 'help'].includes(cmd[1])) return send(m.chat.id, t(lang, 'grpWelcome', { app: esc(texts.NAME[lang]) }), { reply_markup: groupButtons(lang, m.chat.id) });
+    if (['top', 'reyting', 'rating'].includes(cmd[1])) return send(m.chat.id, await groupTopText(lang, m.chat), { reply_markup: { inline_keyboard: groupButtons(lang, m.chat.id).inline_keyboard.slice(0, 1) } });
+  }
+  bot.groupTopText = groupTopText;
+
   async function onMessage(m) {
-    if (!m.from || m.from.is_bot || !m.chat || m.chat.type !== 'private') return;
+    if (!m.from || m.from.is_bot || !m.chat) return;
+    if (isGroup(m.chat)) return onGroupMessage(m);
+    if (m.chat.type !== 'private') return;
     const text = (m.text || '').trim();
     const payload = text.startsWith('/start') ? (text.split(/\s+/)[1] || '') : '';
     const ref = league.parseRef(payload, m.from.id);
     const u = await league.ensureUser(m.from, ref);
     const lang = u.lang;
     if (text.startsWith('/start')) {
+      if (ref.chat) { // came from a group's Play button: join that group's ranking
+        const info = await league.joinChat(u.id, ref.chat);
+        if (info) await send(m.chat.id, t(lang, 'grpJoined', { title: esc(info.title || '') }));
+      }
       if (ref.school) {
         const s = await league.school(ref.school);
         if (s && !u.school) { u.ref = s.id; await league.saveUser(u); return send(m.chat.id, t(lang, 'startWithSchool', { school: esc(s.name) }), { reply_markup: playButton(lang, s.id) }); }
@@ -92,6 +135,11 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
 
   async function onCallback(cb) {
     const data = cb.data || ''; const chat = cb.message && cb.message.chat && cb.message.chat.id;
+    if (data === 'gtop' && cb.message && isGroup(cb.message.chat)) {
+      await api('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+      const u = await league.getUser(cb.from.id); const lang = (u && u.lang) || 'uz';
+      return send(cb.message.chat.id, await groupTopText(lang, cb.message.chat), { reply_markup: { inline_keyboard: groupButtons(lang, cb.message.chat.id).inline_keyboard.slice(0, 1) } });
+    }
     const u = await league.ensureUser(cb.from);
     if (data.startsWith('lang:')) {
       u.lang = data.slice(5) === 'ru' ? 'ru' : 'uz'; await league.saveUser(u);
@@ -133,7 +181,7 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
   }
   function statsText(s) {
     const n = (x) => Number(x || 0).toLocaleString('en-US');
-    const tracked = s.src.invite + s.src.story + s.src.link + s.src.self;
+    const tracked = s.src.invite + s.src.story + s.src.link + s.src.group + s.src.self;
     const p = (x) => (tracked ? Math.round((x / tracked) * 100) : 0) + '%';
     const L = [`📊 <b>Owner stats</b> (${s.days[6].day})`, '',
       `👥 Users: <b>${n(s.users)}</b> (+${n(s.newToday)} today, +${n(s.newWeek)} in 7 days)`,
@@ -144,6 +192,7 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
       `🤝 Friend's invite: ${n(s.src.invite)} ${p(s.src.invite)} (${n(s.srcWeek.invite)})`,
       `📸 Friend's story: ${n(s.src.story)} ${p(s.src.story)} (${n(s.srcWeek.story)})`,
       `🔗 Shared team link: ${n(s.src.link)} ${p(s.src.link)} (${n(s.srcWeek.link)})`,
+      `👥 Telegram group: ${n(s.src.group)} ${p(s.src.group)} (${n(s.srcWeek.group)})`,
       `🔎 Found it themselves: ${n(s.src.self)} ${p(s.src.self)} (${n(s.srcWeek.self)})`];
     if (s.src.before) L.push(`⏳ Joined before tracking: ${n(s.src.before)}`);
     const heard = Object.entries(s.heard).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
@@ -282,7 +331,7 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
           else if (info.prev && info.prev > info.rank) lines.push(t(L, 'rankUp', { school: sn, area, from: info.prev, to: info.rank }));
           else if (info.prev && info.prev < info.rank) lines.push(t(L, 'rankDown', { school: sn, area, from: info.prev, to: info.rank }));
           else lines.push(t(L, 'rankSame', { school: sn, area, to: info.rank }));
-          if (info.duel && info.duel.rival) lines.push(t(L, 'remindDuel', { b: esc(info.duel.rival.name), p: info.duel.bonus }));
+          if (info.duel && info.duel.rival) lines.push(t(L, 'remindDuel', { b: esc(info.duel.rival.name), p: String(info.duel.bonus).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') }));
           lines.push(t(L, 'remindHard'));
         }
         try {

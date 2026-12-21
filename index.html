@@ -58,6 +58,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .streak .fire{font-size:36px;margin-right:8px}.dots{display:flex;gap:8px;margin-top:10px}.dots span{flex:1;text-align:center;background:var(--soft);border-radius:10px;padding:6px 4px;font-weight:700;font-size:13px;color:var(--muted)}.dots span small{display:block;font-weight:600}.dots span.on{background:linear-gradient(135deg,#fed7aa,#f97316);color:#4a1d05}
 .hardq{align-self:flex-start;margin-left:16px!important;display:inline-block;background:linear-gradient(90deg,#ef4444,#f97316);color:#fff;font-weight:800;border-radius:99px;padding:4px 12px;margin:14px 0 0}
 .fb3{font-size:12px;font-weight:800;color:#c2410c}.side small{display:block}
+.big.genius{background:linear-gradient(90deg,#4c1d95,#7c3aed);color:#fff}.hardq.genius{background:linear-gradient(90deg,#4c1d95,#7c3aed)}
+.geniuscard{background:linear-gradient(135deg,#1e1b4b,#4c1d95);color:#fff}.geniuscard .muted{color:#c4b5fd}.geniuscard h2{color:#fde68a}
 .took{background:linear-gradient(100deg,#fffbeb,#fde68a);color:#5b3300;border:1px solid #f59e0b;border-radius:14px;padding:10px 12px;font-weight:800;margin:10px 0}
 .score{font-weight:700;text-align:right}
 .seg{display:flex;background:var(--soft);border-radius:12px;padding:3px;margin-top:8px}
@@ -116,7 +118,7 @@ function facOf(uni, g) { const m = /^([fc])(\d+)$/.exec(g || ''); if (!m || !uni
 const groupName = (g, c, uni) => { const f = facOf(uni || (ME && ME.school && ME.school.id), g); return TX.group(LANG, g, c, f ? f[0] : null); };
 function myLimit() { const m = /^g(\d+)$/.exec(ME.user.group || ''); return ME.school.kind !== 'u' && m && +m[1] <= 5 ? 108 : 60; }
 const regionName = (r) => TX.region(LANG, r);
-const fmt = (n) => String(Math.round(n * 10) / 10).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const fmt = (n) => String(Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 const LOGO = new Image(); LOGO.src = '/icon.svg';
 if (tg) { try { tg.ready(); tg.expand(); if (tg.colorScheme === 'dark') document.documentElement.classList.add('dark'); tg.setHeaderColor && tg.setHeaderColor('#1e3a8a'); } catch (e) {} }
@@ -240,13 +242,13 @@ function groupSheet() {
 async function facultySheet() {
   await loadFac(); const uni = ME.school.id;
   const list = (FAC[uni] || []).map((f, i) => ['f' + i, f[0]]).concat((CFAC[uni] || []).map((f, i) => ['c' + i, f[0]]));
-  let sel = list.some(([g]) => g === ME.user.group) || ME.user.group === 'teach' ? ME.user.group : null, course = ME.user.course || 1;
+  let sel = list.some(([g]) => g === ME.user.group) || ME.user.group === 'teach' || ME.user.group === 'found' ? ME.user.group : null, course = ME.user.course || 1;
   const draw = () => {
     sheet(`<h2>${t('facultyTitle')}</h2>${list.length ? '' : `<p class="muted">${esc(t('facultyNone'))}</p>`}
-      <div class="list" style="max-height:42vh;overflow:auto">${list.map(([g, n]) => `<button class="item ${g === sel ? 'me' : ''}" data-g="${g}"><span class="nm">${esc(n)}</span>${g === sel ? '✓' : ''}</button>`).join('')}
+      <div class="list" style="max-height:42vh;overflow:auto"><button class="item ${sel === 'found' ? 'me' : ''}" data-g="found"><span class="nm">🎓 ${esc(t('foundation'))}</span>${sel === 'found' ? '✓' : ''}</button>${list.map(([g, n]) => `<button class="item ${g === sel ? 'me' : ''}" data-g="${g}"><span class="nm">${esc(n)}</span>${g === sel ? '✓' : ''}</button>`).join('')}
       <button class="item ${sel === 'teach' ? 'me' : ''}" data-g="teach"><span class="nm">${esc(t('teach'))}</span>${sel === 'teach' ? '✓' : ''}</button></div>
       <button class="big ghost" id="gadd">${t('addFaculty')}</button>
-      ${sel && sel !== 'teach' ? `<div class="muted" style="margin-top:10px">${t('course')}</div><div class="seg">${[1, 2, 3, 4, 5, 6].map((c) => `<button data-c="${c}" class="${c === course ? 'on' : ''}">${c}</button>`).join('')}</div>` : ''}
+      ${sel && sel !== 'teach' && sel !== 'found' ? `<div class="muted" style="margin-top:10px">${t('course')}</div><div class="seg">${[1, 2, 3, 4, 5, 6].map((c) => `<button data-c="${c}" class="${c === course ? 'on' : ''}">${c}</button>`).join('')}</div>` : ''}
       <button class="big" id="gs" ${sel ? '' : 'disabled style="opacity:.5"'}>${t('save')}</button><button class="big ghost" id="gx">${t('cancel')}</button>`);
     document.querySelectorAll('.sheet [data-g]').forEach((b) => b.onclick = () => { sel = b.dataset.g; draw(); });
     document.querySelectorAll('.sheet [data-c]').forEach((b) => b.onclick = () => { course = Number(b.dataset.c); draw(); });
@@ -281,20 +283,21 @@ function renderHome() {
 }
 function viewPlay() {
   const p = ME.play || { status: 'new' }; const sec = p.seconds || myLimit();
-  const rules = `<p class="muted">${esc(t('rules', { s: sec }))}${ME.school.kind === 'u' ? '<br>' + esc(t('rulesU')) : ''}<br>${esc(t('onlyBest'))}</p>`;
+  const rules = `<p class="muted">${esc(t('rules', { s: sec }))}${ME.school.kind === 'u' ? '<br>' + esc(t('rulesU')) : ''}<br>${esc(t('onlyBest', { cap: fmt(p.replayCap || 40000) }))}</p>`;
   let today;
-  if (p.status === 'done') today = `<div class="card center"><h2>${t('today')}</h2><div class="result">${p.best}</div><div class="muted">${esc(t('bestToday'))} · ${esc(t('roundN', { n: p.round }))}</div>
+  if (p.status === 'done') today = `<div class="card center"><h2>${t('today')}</h2><div class="result">${fmt(p.best)}</div><div class="muted">${esc(t('bestToday'))} · ${esc(t('roundN', { n: p.round }))}</div>${p.teamToday ? `<div class="gap">${esc(t('teamToday', { p: fmt(p.teamToday) }))}</div>` : ''}<div class="muted">${esc(t('replayLeft', { n: fmt(p.replayLeft != null ? p.replayLeft : 40000) }))}</div>
     <button class="big gold" id="again">${t('playAgain')}</button>${rules}<div class="row"><button class="big ghost" id="stg">${t('storyTg')}</button><button class="big ghost" id="sig">${t('storyIg')}</button></div></div>`;
   else today = `<div class="card center"><h2>${t('today')}</h2>${rules}<button class="big gold" id="go">${p.status === 'playing' ? t('next') + ' ▶' : t('playNow')}</button></div>`;
   const me = ME.me || {};
   const k = ME.school.kind === 'u' ? 'u' : 's';
-  const needGroup = !ME.user.group || (k === 'u' && !facOf(ME.school.id, ME.user.group) && ME.user.group !== 'teach');
+  const needGroup = !ME.user.group || (k === 'u' && !facOf(ME.school.id, ME.user.group) && ME.user.group !== 'teach' && ME.user.group !== 'found');
   const askGroup = needGroup ? `<div class="banner">${esc(k === 'u' ? t('pickFacultyNow') : t('groupWhy_s'))} <button class="big" id="pg">${k === 'u' ? t('facultyTitle') : t('groupTitle_s')}</button></div>` : '';
   const pend = ME.request && ME.request.status === 'pending' && ME.request.type === 'fac' ? `<div class="banner">${esc(t('facPending', { name: ME.request.name }))}</div>` : '';
-  $('#view').innerHTML = askGroup + pend + today + `<div class="card row"><div class="stat"><b>${fmt(me.points || 0)}</b><span class="muted">${t('yourTotal')}</span></div><div class="stat"><b>${me.rank || '—'}</b><span class="muted">${esc(t('you'))} / ${me.total || 0}</span></div></div>`
+  $('#view').innerHTML = askGroup + pend + today + geniusCard() + `<div class="card row"><div class="stat"><b>${fmt(me.points || 0)}</b><span class="muted">${t('yourTotal')}</span></div><div class="stat"><b>${me.rank || '—'}</b><span class="muted">${esc(t('you'))} / ${me.total || 0}</span></div></div>`
     + streakCard() + duelCard()
     + `<div class="card"><p class="muted" style="margin:0">${esc(t('inviteHint'))}</p><button class="big ghost" id="inv">${t('invite')}</button></div>`;
   const go = $('#go'); if (go) go.onclick = () => startQuiz(false);
+  const gn = $('#gen'); if (gn) gn.onclick = () => startQuiz(false, 'genius');
   const ag = $('#again'); if (ag) ag.onclick = () => startQuiz(true);
   const pg = $('#pg'); if (pg) pg.onclick = groupSheet;
   const stg = $('#stg'); if (stg) stg.onclick = () => story('tg', p.best);
@@ -302,66 +305,92 @@ function viewPlay() {
   $('#inv').onclick = invite;
 }
 
+// "Daho 5": five very hard questions once a day, after the first round
+function geniusCard() {
+  const g = ME.genius; if (!g) return '';
+  const body = g.status === 'done' ? `<p><b>${esc(t('geniusResult', { c: g.correct, n: g.total }))}</b> · +${fmt(g.score)}</p><p class="muted">${esc(t('geniusTomorrow'))}</p>`
+    : g.status === 'locked' ? `<p class="muted">🔒 ${esc(t('geniusLocked'))}</p>`
+    : `<button class="big genius" id="gen">${g.status === 'playing' ? t('next') + ' ▶' : t('geniusGo')}</button>`;
+  return `<div class="card geniuscard"><h2>🧠 ${t('geniusName')}</h2><p class="muted" style="margin-top:0">${esc(t('geniusAbout'))}</p>${body}</div>`;
+}
 // streak: days in a row, and the next bonus (3, 7 and 30 days)
 function streakCard() {
-  const n = ME.user.streak || 0; const SB = ME.streakBonus || { 3: 20, 7: 50, 30: 200 };
+  const n = ME.user.streak || 0; const SB = ME.streakBonus || { 3: 2000, 7: 5000, 30: 20000 };
   const next = Object.keys(SB).map(Number).find((d) => d > n);
   const playedToday = ME.play && ME.play.status === 'done';
-  const line = next ? t('streakNext', { d: next - n, days: next, p: SB[next] }) : t('streakMax');
+  const line = next ? t('streakNext', { d: next - n, days: next, p: fmt(SB[next]) }) : t('streakMax');
   return `<div class="card streak"><div class="row"><div class="fire">🔥</div><div style="flex:1"><b>${esc(t('streakDays', { n }))}</b><div class="muted">${esc(line)}</div>${n >= 1 && !playedToday ? `<div class="gap">${esc(t('streakKeep'))}</div>` : ''}</div></div>
     <div class="dots">${[3, 7, 30].map((d) => `<span class="${n >= d ? 'on' : ''}">${d} ${esc(t('daysShort'))}<small>+${SB[d]}</small></span>`).join('')}</div></div>`;
 }
 // today's duel against the school next to you in the district
 function duelCard() {
   const d = ME.duel; if (!d) return '';
-  const y = d.yesterday ? `<p class="muted" style="margin:6px 0 0">${esc(t('duelYesterday_' + d.yesterday.result, { b: d.yesterday.rivalName, p: d.bonus }))}</p>` : '';
+  const y = d.yesterday ? `<p class="muted" style="margin:6px 0 0">${esc(t('duelYesterday_' + d.yesterday.result, { b: d.yesterday.rivalName, p: fmt(d.bonus) }))}</p>` : '';
   if (!d.rival) return `<div class="card"><h2>⚔️ ${t('duelTitle')}</h2><p class="muted">${esc(t('duelNone'))}</p>${y}</div>`;
   const ahead = d.mine.score - d.theirs.score;
   return `<div class="card"><h2>⚔️ ${t('duelTitle')}</h2><div class="derby"><div class="side"><b>${fmt(d.mine.score)}</b>${esc(ME.school.name)}<small class="muted">${d.mine.players} ${t('players')}</small></div><div class="vs">VS</div><div class="side"><b>${fmt(d.theirs.score)}</b>${esc(d.rival.name)}<small class="muted">${d.theirs.players} ${t('players')}</small></div></div>
-    <p>${esc(ahead > 0 ? t('duelAhead') : ahead < 0 ? t('duelBehind') : t('duelEven'))} ${esc(t('duelPrize', { p: d.bonus }))}</p>${y}</div>`;
+    <p>${esc(ahead > 0 ? t('duelAhead') : ahead < 0 ? t('duelBehind') : t('duelEven'))} ${esc(t('duelPrize', { p: fmt(d.bonus) }))}</p>${y}</div>`;
 }
 
 // ---------------- quiz ----------------
 let QZ = null;
-async function startQuiz(again) {
-  let st; try { st = await api('/api/play/start', { again: !!again }); } catch (e) { if (e.status === 428) groupSheet(); else toast(t('error')); return; }
+async function startQuiz(again, mode) {
+  const genius = mode === 'genius'; const base = genius ? '/api/genius' : '/api/play';
+  let st; try { st = await api(base + '/start', { again: !!again }); } catch (e) { if (e.status === 428) groupSheet(); else toast(t(e.status === 423 ? 'geniusLocked' : 'error')); return; }
   if (st.status === 'done') { ME = await api('/api/me'); renderHome(); return; }
   const old = $('#quiz'); if (old) old.remove();
   const el = document.createElement('div'); el.className = 'quiz'; el.id = 'quiz'; document.body.appendChild(el);
   // the server's clock decides; we only show the time left
-  QZ = { i: st.i, total: st.total, seconds: st.seconds || 60, deadline: Date.now() + Math.max(0, st.deadline - (st.now || Date.now())), q: st.question, score: st.score, level: st.level || '', busy: false };
+  QZ = { i: st.i, total: st.total, seconds: st.seconds || 60, deadline: Date.now() + Math.max(0, st.deadline - (st.now || Date.now())), q: st.question, score: st.score, level: st.level || '', busy: false, mode: mode || 'play', base };
   QZ.timer = setInterval(tick, 250); drawQ();
 }
 function tick() {
   if (!QZ) return; const left = Math.max(0, QZ.deadline - Date.now());
   const bar = $('#qbar'); if (bar) bar.style.width = (left / (QZ.seconds * 10)) + '%';
   const tl = $('#qtl'); if (tl) tl.textContent = t('timeLeft', { s: Math.ceil(left / 1000) });
-  const sp = $('#qspd'); if (sp && !QZ.busy) { const b = speedNow(); sp.textContent = '⚡ +' + b; sp.className = 'spd' + (b >= 7 ? ' hot' : b === 0 ? ' cold' : ''); }
-  if (left <= 0 && !QZ.busy) { QZ.busy = true; api('/api/play/answer', { i: QZ.i, c: -1 }).then(endQuiz).catch(() => endQuiz({ done: true, score: QZ.score })); }
+  const sp = $('#qspd'); if (sp && !QZ.busy) { const b = speedNow(); sp.textContent = '⚡ +' + fmt(b * speedStep()); sp.className = 'spd' + (b >= 7 ? ' hot' : b === 0 ? ' cold' : ''); }
+  if (left <= 0 && !QZ.busy) { QZ.busy = true; api(QZ.base + '/answer', { i: QZ.i, c: -1 }).then(endQuiz).catch(() => endQuiz({ done: true, score: QZ.score })); }
 }
-// same rule as the server: +10 within 2 seconds, falling to 0 at 12 seconds (20 for classes 1-4)
-function speedNow() { const sec = (Date.now() - QZ.shownAt) / 1000; const slow = QZ.level === 'A' ? 20 : 12; return sec <= 2 ? 10 : Math.max(0, Math.round(10 * (slow - sec) / (slow - 2))); }
+// same rule as the server: +1,000 within 2 seconds, falling to 0 at 12 seconds (20 for classes 1-4)
+function speedNow() {
+  const sec = (Date.now() - QZ.shownAt) / 1000;
+  if (QZ.mode === 'genius') return sec <= 5 ? 10 : Math.max(0, Math.round(10 * (25 - sec) / 20)); // Daho 5: full within 5 s, 0 at 25 s
+  const slow = QZ.level === 'A' ? 20 : 12; return sec <= 2 ? 10 : Math.max(0, Math.round(10 * (slow - sec) / (slow - 2)));
+}
+const speedStep = () => (QZ && QZ.mode === 'genius' ? 500 : 100);
 function drawQ() {
   const q = QZ.q; QZ.shownAt = Date.now();
-  $('#quiz').innerHTML = `<div class="top"><div class="row"><b style="flex:1">${esc(t('question', { n: QZ.i + 1, total: QZ.total }))}</b><span class="pts">⭐ ${QZ.score || 0}</span><span id="qspd" class="spd hot">⚡ +10</span><span id="qtl" class="muted"></span></div><div class="bar"><i id="qbar"></i></div></div>
-    ${q.hard ? `<div class="hardq">${esc(t('hardQ', { x: ME.hardX || 3 }))}</div>` : ''}<div class="qtext">${esc(q.q[LANG] || q.q.uz)}</div><div class="opts">${q.choices.map((c, k) => `<button class="opt" data-c="${k}">${esc(c[LANG] || c.uz)}</button>`).join('')}</div><div class="fb" id="fb"></div>`;
+  $('#quiz').innerHTML = `<div class="top"><div class="row"><b style="flex:1">${esc(t('question', { n: QZ.i + 1, total: QZ.total }))}</b><span class="pts">⭐ ${fmt(QZ.score || 0)}</span><span id="qspd" class="spd hot">⚡ +1 000</span><span id="qtl" class="muted"></span></div><div class="bar"><i id="qbar"></i></div></div>
+    ${QZ.mode === 'genius' ? `<div class="hardq genius">🧠 ${esc(t('geniusName'))} · ${esc(t('geniusPer'))}</div>` : q.hard ? `<div class="hardq">${esc(t('hardQ', { x: ME.hardX || 3 }))}</div>` : ''}<div class="qtext">${esc(q.q[LANG] || q.q.uz)}</div><div class="opts">${q.choices.map((c, k) => `<button class="opt" data-c="${k}">${esc(c[LANG] || c.uz)}</button>`).join('')}</div><div class="fb" id="fb"></div>`;
   tick();
   document.querySelectorAll('.opt').forEach((b) => b.onclick = async () => {
     if (QZ.busy) return; QZ.busy = true; const c = Number(b.dataset.c);
-    let r; try { r = await api('/api/play/answer', { i: QZ.i, c }); } catch (e) { QZ.busy = false; toast(t('error')); return; }
+    let r; try { r = await api(QZ.base + '/answer', { i: QZ.i, c }); } catch (e) { QZ.busy = false; toast(t('error')); return; }
     if (r.answer != null) { document.querySelectorAll('.opt')[r.answer].classList.add('ok'); if (!r.right) b.classList.add('no'); }
-    $('#fb').textContent = r.tooFast ? t('tooFast') : r.right ? t('correct', { p: r.points }) + (r.speed ? ' · ' + t('speedBonus', { b: r.speed }) : '') : r.timeUp ? t('timeUp') : t('wrong');
+    $('#fb').textContent = r.tooFast ? t('tooFast') : r.right ? t('correct', { p: fmt(r.points) }) + (r.speed ? ' · ' + t('speedBonus', { b: fmt(r.speed) }) : '') : r.timeUp ? t('timeUp') : t('wrong');
     $('#fb').style.color = r.right && !r.tooFast ? 'var(--ok)' : 'var(--bad)'; haptic(r.right ? 'success' : 'error');
     QZ.score = r.score;
-    setTimeout(() => { if (r.done) endQuiz(r); else { QZ.i = r.next.i; QZ.q = r.next.question; QZ.busy = false; drawQ(); } }, 650);
+    setTimeout(() => { if (r.done) (QZ.mode === 'genius' ? endGenius : endQuiz)(r); else { QZ.i = r.next.i; QZ.q = r.next.question; QZ.busy = false; drawQ(); } }, 650);
   });
 }
+async function endGenius(r) {
+  clearInterval(QZ.timer); const score = r.score || 0;
+  $('#quiz').innerHTML = `<div class="wrap center" style="padding-top:10vh"><div style="font-size:64px">🧠</div><h2>${t('geniusName')}</h2><div class="result">${fmt(score)}</div><p>${esc(t('geniusResult', { c: r.correct || 0, n: r.total || 5 }))}</p>
+    ${score ? `<p style="color:var(--ok);font-weight:700">${esc(t('gotFull', { p: fmt(score) }))}</p>` : `<p class="muted">${esc(t('geniusTomorrow'))}</p>`}
+    ${(r.took || []).filter((k) => k !== 'region' || !(r.took || []).includes('country')).slice(0, 3).map((k) => `<div class="took">${esc(t('took_' + k, { school: ME.school.name, area: k === 'district' ? ME.school.district : ME.school.region }))}</div>`).join('')}
+    <button class="big gold" id="qok">OK</button></div>`;
+  $('#qok').onclick = async () => { $('#quiz').remove(); QZ = null; ME = await api('/api/me'); renderHome(); };
+}
 async function endQuiz(r) {
+  if (QZ && QZ.mode === 'genius') return endGenius(r);
   clearInterval(QZ.timer); const s = ME.school; const score = r.score || 0;
-  $('#quiz').innerHTML = `<div class="wrap center" style="padding-top:10vh"><div style="font-size:64px">🏆</div><h2>${t('finished')}</h2><div class="result">${score}</div><p>${esc(t('yourScore', { score }))}</p>
-    ${r.newBest ? `<p style="color:var(--ok);font-weight:700">${esc(t('newBest', { p: r.gained }))}</p>` : `<p class="muted">${esc(t('bestToday'))}: ${r.best || score}</p>`}
-    ${r.streakBonus ? `<div class="took">${esc(t('streakGot', { n: r.streakBonus.days, p: r.streakBonus.points }))}</div>` : ''}
+  $('#quiz').innerHTML = `<div class="wrap center" style="padding-top:10vh"><div style="font-size:64px">🏆</div><h2>${t('finished')}</h2><div class="result">${fmt(score)}</div><p>${esc(t('yourScore', { score: fmt(score) }))}</p>
+    ${r.gained > 0 ? `<p style="color:var(--ok);font-weight:700">${esc(t(r.counted === 'half' ? 'gotHalf' : r.counted === 'perfect' ? 'gotPerfect' : 'gotFull', { p: fmt(r.gained) }))}</p>` : ''}
+    ${r.capped ? `<p class="muted">${esc(t('gotCapped', { cap: fmt(40000) }))}</p>` : ''}
+    ${r.newBest && r.counted !== 'full' ? `<p style="font-weight:700">${esc(t('newRecord', { p: fmt(r.best) }))}</p>` : `<p class="muted">${esc(t('bestToday'))}: ${fmt(r.best || score)}</p>`}
+    ${r.streakBonus ? `<div class="took">${esc(t('streakGot', { n: r.streakBonus.days, p: fmt(r.streakBonus.points) }))}</div>` : ''}
     ${(r.took || []).filter((k) => k !== 'region' || !(r.took || []).includes('country')).slice(0, 3).map((k) => `<div class="took">${esc(t('took_' + k, { school: s.name, area: k === 'district' ? s.district : s.region }))}</div>`).join('')}
+    ${!ME.genius || ME.genius.status !== 'done' ? `<button class="big genius" id="qgen">🧠 ${t('geniusName')} · ${t('geniusShort')}</button>` : ''}
     <button class="big gold" id="qagain">${t('playAgain')}</button>
     <div class="row"><button class="big ghost" id="qtg">${t('storyTg')}</button><button class="big ghost" id="qig">${t('storyIg')}</button></div>
     <button class="big ghost" id="qinv">${t('invite')}</button><button class="big ghost" id="qok">OK</button></div>`;
@@ -369,6 +398,7 @@ async function endQuiz(r) {
   $('#qtg').onclick = () => story('tg', Math.max(score, r.best || 0));
   $('#qig').onclick = () => story('ig', Math.max(score, r.best || 0));
   $('#qagain').onclick = () => { QZ = null; startQuiz(true); };
+  const qg = $('#qgen'); if (qg) qg.onclick = () => { QZ = null; startQuiz(false, 'genius'); };
   $('#qok').onclick = async () => { $('#quiz').remove(); QZ = null; ME = await api('/api/me'); renderHome(); };
 }
 
@@ -381,7 +411,7 @@ function storyCanvas(score) {
   try { if (LOGO.complete && LOGO.naturalWidth) { x.save(); x.beginPath(); x.arc(540, 200, 110, 0, 7); x.clip(); x.drawImage(LOGO, 430, 90, 220, 220); x.restore(); } } catch (e) { /* no logo */ }
   x.fillStyle = '#fbbf24'; x.font = 'bold 72px Arial'; x.fillText(ME.appName[LANG], 540, 390);
   x.fillStyle = 'rgba(255,255,255,.85)'; x.font = '44px Arial'; x.fillText(t('cardToday'), 540, 480);
-  x.fillStyle = '#fff'; x.font = 'bold 300px Arial'; x.fillText(String(score), 540, 790);
+  const sc = fmt(score); x.fillStyle = '#fff'; x.font = `bold ${Math.min(300, Math.floor(1750 / Math.max(1, sc.length)))}px Arial`; x.fillText(sc, 540, 790);
   x.font = '52px Arial'; x.fillStyle = 'rgba(255,255,255,.85)'; x.fillText(t('cardPoints'), 540, 870);
   x.fillStyle = '#fff'; x.font = 'bold 64px Arial'; wrapC(x, s.name, 540, 1040, 920, 78, 3);
   const best = w.district && w.district.rank ? w.district : null;
@@ -439,11 +469,11 @@ function myField() { const g = ME.user.group; if (!ME.school || ME.school.kind !
 // ---------------- team ----------------
 async function viewTeam() {
   const s = ME.school;
-  $('#view').innerHTML = `<div class="card" id="derby"><h2>⚔️ ${t('derby')}</h2><p class="muted">${t('loading')}</p></div><div class="card"><h2>${t('shareCard')}</h2><canvas id="cv" width="1080" height="1080"></canvas><button class="big gold" id="inv">${t('invite')}</button><button class="big ghost" id="sv">${t('saveImage')}</button></div>
+  $('#view').innerHTML = `<div class="card" id="derby"><h2>⚔️ ${t('derby')}</h2><p class="muted">${t('loading')}</p></div><div class="card"><h2>${t('shareCard')}</h2><canvas id="cv" width="1080" height="1080"></canvas><button class="big gold" id="inv">${t('invite')}</button><button class="big ghost" id="sv">${t('saveImage')}</button><button class="big ghost" id="ag">${t('groupAdd')}</button><p class="muted" style="margin-bottom:0">${esc(t('groupAddHint'))}</p></div>
     <div class="card"><h2>${t('groups_' + (s.kind === 'u' ? 'u' : 's'))}</h2><div id="grp" class="list"></div><div class="row" style="margin-top:8px"><span class="muted" style="flex:1">${t('myGroup')}: <b>${esc(groupName(ME.user.group, ME.user.course) || '—')}</b></span><button class="pill" id="cg">${t('changeGroup')}</button></div></div>
     <div class="card"><h2>${t('teamMembers')}</h2><div id="mem" class="list"></div></div>
     <div class="card"><p class="muted" style="margin-top:0">${esc(t('howRating'))}</p><p class="muted">${esc(t('safety'))}</p>${ME.user.changes < 1 ? `<button class="big ghost" id="chg">${t('changeSchool')}</button>` : `<p class="muted">${esc(t('changeUsed'))}</p>`}</div>` + langSwitch();
-  bindLang(); $('#inv').onclick = invite; $('#sv').onclick = saveCard; $('#cg').onclick = groupSheet;
+  bindLang(); $('#inv').onclick = invite; $('#sv').onclick = saveCard; $('#ag').onclick = addToGroup; $('#cg').onclick = groupSheet;
   const chg = $('#chg'); if (chg) chg.onclick = async () => { await loadDir(); ME.school = null; ME.suggested = null; S.r = null; S.d = null; renderPick(); };
   let tm; try { tm = await api('/api/team'); } catch (e) { return; }
   const dv = tm.derby; let dh = '';
@@ -482,6 +512,8 @@ async function saveCard() {
     if (tg && tg.downloadFile) tg.downloadFile({ url, file_name: 'natija.png' }); else window.open(url, '_blank');
   } catch (e) { toast(t('error')); }
 }
+// add the bot to a class or course group: Telegram asks which group, then the bot posts a Play button there
+function addToGroup() { if (!ME.bot) return; const url = `https://t.me/${ME.bot}?startgroup=play`; if (tg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url, '_blank'); }
 function invite() {
   if (tg && tg.switchInlineQuery) { try { tg.switchInlineQuery('', ['users', 'groups', 'channels']); return; } catch (e) { /* inline mode off: fall back to a share link */ } }
   const s = ME.school; const w = ME.week || {};

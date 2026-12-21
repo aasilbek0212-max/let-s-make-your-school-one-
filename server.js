@@ -87,6 +87,7 @@ function createApp(env, opts) {
       out.week = await league.rankInfo(s.id, 'week');
       out.me = await league.myRankInSchool(u.id, s.id, 'season');
       out.duel = await league.duelOf(s.id).catch(() => null);
+      out.genius = await league.geniusState(u.id).catch(() => null);
       out.streakBonus = league.STREAK_BONUS; out.hardX = league.HARD_X;
     }
     return out;
@@ -110,6 +111,8 @@ function createApp(env, opts) {
       case '/api/fieldrank': return send(res, 200, await league.fieldTop(body.period, String(body.field || ''), 50));
       case '/api/play/start': return send(res, 200, await league.start(u.id, !!body.again));
       case '/api/play/answer': return send(res, 200, await league.answer(u.id, body.i, body.c));
+      case '/api/genius/start': return send(res, 200, await league.geniusStart(u.id));
+      case '/api/genius/answer': return send(res, 200, await league.geniusAnswer(u.id, body.i, body.c));
       case '/api/rank': return send(res, 200, await league.top({ period: body.period, kind: body.kind, scope: body.scope, idx: body.idx, limit: 50 }));
       case '/api/team': {
         if (!u.school) throw httpErr(400, 'no school');
@@ -215,7 +218,7 @@ async function act(id,ok){await fetch(location.pathname+location.search,{method:
 }
 
 // ---------- owner stats page ----------
-const SRC_LABEL = { invite: "A friend's invite", story: "A friend's story", link: 'A shared team link', self: 'Found it themselves', before: 'Joined before tracking started' };
+const SRC_LABEL = { invite: "A friend's invite", story: "A friend's story", link: 'A shared team link', group: 'A Telegram group', self: 'Found it themselves', before: 'Joined before tracking started' };
 const HEARD_LABEL = { friend: 'A friend told them', insta: 'Instagram', tgchan: 'Telegram channel or group', tiktok: 'TikTok', teacher: 'Teacher or school', other: 'Other' };
 const SHARE_LABEL = { inv: 'Invite cards sent', tg: 'Telegram stories', ig: 'Instagram stories', card: 'Result pictures saved' };
 function pct(n, total) { return total ? Math.round((n / total) * 100) + '%' : '0%'; }
@@ -223,7 +226,7 @@ function bar(n, max) { return `<div class="bar"><i style="width:${max ? Math.max
 function adminStats(st) {
   const e = escHtml; const fmt = (n) => Number(n || 0).toLocaleString('en-US');
   const tracked = Object.values(st.src).reduce((a, b) => a + b, 0);
-  const viaFriends = st.src.invite + st.src.story + st.src.link;
+  const viaFriends = st.src.invite + st.src.story + st.src.link + st.src.group;
   const kpi = (n, label) => `<div class="kpi"><b>${n}</b><span>${label}</span></div>`;
   const maxSrc = Math.max(1, ...Object.values(st.src));
   const srcRows = Object.keys(SRC_LABEL).map((k) => `<tr><td>${SRC_LABEL[k]}</td><td class="n">${fmt(st.src[k])}</td><td class="n">${pct(st.src[k], tracked)}</td><td class="n">${k === 'before' ? '' : fmt(st.srcWeek[k])}</td><td class="n">${fmt(st.played[k])}</td><td style="width:22%">${bar(st.src[k], maxSrc)}</td></tr>`).join('');
