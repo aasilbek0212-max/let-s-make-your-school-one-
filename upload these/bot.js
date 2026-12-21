@@ -51,16 +51,19 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
   async function onMessage(m) {
     if (!m.from || m.from.is_bot || !m.chat || m.chat.type !== 'private') return;
     const text = (m.text || '').trim();
-    const u = await league.ensureUser(m.from);
+    const payload = text.startsWith('/start') ? (text.split(/\s+/)[1] || '') : '';
+    const ref = league.parseRef(payload, m.from.id);
+    const u = await league.ensureUser(m.from, ref);
     const lang = u.lang;
     if (text.startsWith('/start')) {
-      const payload = text.split(/\s+/)[1] || '';
-      const m2 = /^s_([a-z]\d+b?)$/i.exec(payload);
-      if (m2) {
-        const s = await league.school(m2[1]);
+      if (ref.school) {
+        const s = await league.school(ref.school);
         if (s && !u.school) { u.ref = s.id; await league.saveUser(u); return send(m.chat.id, t(lang, 'startWithSchool', { school: esc(s.name) }), { reply_markup: playButton(lang, s.id) }); }
       }
-      return send(m.chat.id, t(lang, 'start', { name: esc(u.name) }), { reply_markup: playButton(lang) });
+      await send(m.chat.id, t(lang, 'start', { name: esc(u.name) }), { reply_markup: playButton(lang) });
+      // a new player who came with no link: ask once where they heard about the game
+      if (u.fresh && u.src === 'self') await send(m.chat.id, t(lang, 'heardAsk'), { reply_markup: heardButtons(lang) });
+      return;
     }
     if (text.startsWith('/lang')) return send(m.chat.id, t(lang, 'chooseLang'), { reply_markup: { inline_keyboard: [[{ text: "O'zbekcha", callback_data: 'lang:uz' }, { text: 'Русский', callback_data: 'lang:ru' }]] } });
     if (text.startsWith('/remind')) {
@@ -68,12 +71,7 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
       if (u.remind) await store.zadd('remind', 1, u.id); else await store.zrem('remind', u.id);
       return send(m.chat.id, t(lang, u.remind ? 'remindOn' : 'remindOff'));
     }
-    if (text.startsWith('/stats') && isOwner(m.from.id)) {
-      const s = await league.stats();
-      const lines = [`👥 Users: ${s.users}`, `🎮 Played today: ${s.playsToday}`, `🏫 Schools this week: ${s.schoolsThisWeek}`, `🎓 Universities this week: ${s.unisThisWeek}`, `📝 School requests: ${s.requests} (pending ${s.pending})`];
-      if (s.top.length) lines.push('', 'Top this week:', ...s.top.map((r) => `${r.rank}. ${esc(r.name)} (${esc(r.district)}) — ${r.rating}`));
-      return send(m.chat.id, lines.join('\n'));
-    }
+    if (text.startsWith('/stats') && isOwner(m.from.id)) return send(m.chat.id, statsText(await league.stats()));
     if (text.startsWith('/pending') && isOwner(m.from.id)) {
       const list = await league.pendingRequests();
       if (!list.length) return send(m.chat.id, 'No pending requests.');
@@ -92,6 +90,12 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
       if (chat) await send(chat, t(u.lang, 'langSet'), { reply_markup: playButton(u.lang) });
       return;
     }
+    if (data.startsWith('heard:')) {
+      const ok = await league.setHeard(u.id, data.slice(6));
+      await api('answerCallbackQuery', { callback_query_id: cb.id, text: ok ? t(u.lang, 'heardThanks') : undefined }).catch(() => {});
+      if (cb.message) await api('editMessageText', { chat_id: chat, message_id: cb.message.message_id, text: t(u.lang, 'heardThanks') }).catch(() => {});
+      return;
+    }
     const m = /^(ap|rj):(\d+)$/.exec(data);
     if (m) {
       if (!isOwner(cb.from.id)) return api('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
@@ -104,6 +108,37 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
     return api('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
   }
 
+  function heardButtons(lang) {
+    const b = (k) => ({ text: t(lang, 'heard_' + k), callback_data: 'heard:' + k });
+    return { inline_keyboard: [[b('friend'), b('insta')], [b('tgchan'), b('tiktok')], [b('teacher'), b('other')]] };
+  }
+  function statsText(s) {
+    const n = (x) => Number(x || 0).toLocaleString('en-US');
+    const tracked = s.src.invite + s.src.story + s.src.link + s.src.self;
+    const p = (x) => (tracked ? Math.round((x / tracked) * 100) : 0) + '%';
+    const L = [`📊 <b>Owner stats</b> (${s.days[6].day})`, '',
+      `👥 Users: <b>${n(s.users)}</b> (+${n(s.newToday)} today, +${n(s.newWeek)} in 7 days)`,
+      `🎮 Played today: ${n(s.playsToday)} · rounds: ${n(s.roundsToday)}`,
+      `🏫 Picked a school/university: ${n(s.withSchool)} (${n(s.schoolsWithPlayers)} schools, ${n(s.unisWithPlayers)} universities)`,
+      `🌐 Uzbek ${n(s.lang.uz)} · Russian ${n(s.lang.ru)} · reminders on ${n(s.remindOn)}`, '',
+      '<b>How they came</b> (7 days in brackets)',
+      `🤝 Friend's invite: ${n(s.src.invite)} ${p(s.src.invite)} (${n(s.srcWeek.invite)})`,
+      `📸 Friend's story: ${n(s.src.story)} ${p(s.src.story)} (${n(s.srcWeek.story)})`,
+      `🔗 Shared team link: ${n(s.src.link)} ${p(s.src.link)} (${n(s.srcWeek.link)})`,
+      `🔎 Found it themselves: ${n(s.src.self)} ${p(s.src.self)} (${n(s.srcWeek.self)})`];
+    if (s.src.before) L.push(`⏳ Joined before tracking: ${n(s.src.before)}`);
+    const heard = Object.entries(s.heard).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    if (heard.length) L.push('', '<b>Found it themselves, heard from</b>', heard.map(([k, v]) => `${t('uz', 'heard_' + k).replace(/^\S+\s/, '')} ${n(v)}`).join(' · '));
+    L.push('', `<b>Shares in 7 days</b>: invites ${n(s.shares.inv.week)} · TG stories ${n(s.shares.tg.week)} · IG stories ${n(s.shares.ig.week)} · pictures ${n(s.shares.card.week)}`);
+    if (s.inviters.length) L.push('', '<b>Best inviters</b>', ...s.inviters.slice(0, 5).map((r, i) => `${i + 1}. ${esc(r.name)} (${esc(r.school || '—')}): ${n(r.invited)} joined, ${n(r.played)} played`));
+    if (s.topSchools.length) L.push('', '<b>Schools with most players</b>', ...s.topSchools.slice(0, 5).map((r, i) => `${i + 1}. ${esc(r.name)} (${esc(r.district)}): ${n(r.players)}`));
+    if (s.topUnis.length) L.push('', '<b>Universities with most players</b>', ...s.topUnis.slice(0, 5).map((r, i) => `${i + 1}. ${esc(r.name)}: ${n(r.players)}`));
+    if (s.regions.length) L.push('', '<b>Regions</b>', s.regions.slice(0, 6).map((r) => `${esc(r.name)} ${n(r.players)}`).join(' · '));
+    const d = s.days.map((x) => `${x.day.slice(8)}: +${x.new}/${x.plays}`).join('  ');
+    L.push('', `<b>Last 7 days</b> (new/played)`, d, '', `📝 Requests: ${n(s.requests)} (waiting ${n(s.pending)})`, 'Full page: /admin?key=… on your Render address');
+    return L.join('\n');
+  }
+
   async function onInline(iq) {
     const u = await league.getUser(iq.from.id);
     const results = [];
@@ -113,7 +148,7 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
       const lang = u.lang;
       const best = info && info.district && info.district.rank ? { rank: info.district.rank, area: s.district } : null;
       const place = best ? t(lang, 'inlinePlace', { rank: best.rank, area: esc(best.area) }) : t(lang, 'inlineNoRank');
-      const link = `https://t.me/${bot.username}?start=s_${s.id}`;
+      const link = `https://t.me/${bot.username}?start=s_${s.id}_i${u.id}`;
       results.push({
         type: 'article', id: 'inv-' + s.id, title: t(lang, 'inlineTitle', { school: s.name }), description: t(lang, 'inlineDesc'),
         input_message_content: { message_text: t(lang, 'inlineText', { school: esc(s.name), place }), parse_mode: 'HTML', disable_web_page_preview: true },
@@ -124,9 +159,10 @@ function makeBot({ token, store, league, texts, publicUrl, ownerIds, fetchImpl }
       results.push({
         type: 'article', id: 'inv-app', title: texts.NAME[lang], description: t(lang, 'tagline'),
         input_message_content: { message_text: '🏆 <b>' + esc(texts.NAME[lang]) + '</b>\n\n' + esc(t(lang, 'tagline')), parse_mode: 'HTML' },
-        reply_markup: { inline_keyboard: [[{ text: t(lang, 'openApp'), url: `https://t.me/${bot.username}?start=app` }]] }
+        reply_markup: { inline_keyboard: [[{ text: t(lang, 'openApp'), url: `https://t.me/${bot.username}?start=app` + (u ? '_i' + u.id : '') }]] }
       });
     }
+    if (u) await league.countShare('inv').catch(() => {});
     await api('answerInlineQuery', { inline_query_id: iq.id, results, cache_time: 60, is_personal: true }).catch((e) => console.warn(e.message));
   }
 

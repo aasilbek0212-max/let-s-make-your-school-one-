@@ -350,11 +350,11 @@ function wrapC(x, text, X, Y, maxW, lh, maxLines) { const words = String(text).s
 function roundRect(x, X, Y, W, H, r) { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + W, Y, X + W, Y + H, r); x.arcTo(X + W, Y + H, X, Y + H, r); x.arcTo(X, Y + H, X, Y, r); x.arcTo(X, Y, X + W, Y, r); x.closePath(); }
 async function story(where, score) {
   toast(t('storyMaking'));
-  let url; try { url = (await api('/api/card', storyCanvas(score).toDataURL('image/jpeg', 0.9))).url; } catch (e) { toast(t('error')); return; }
-  const link = ME.bot ? `https://t.me/${ME.bot}?start=s_${ME.school.id}` : '';
+  let url; try { url = (await api('/api/card?k=' + where, storyCanvas(score).toDataURL('image/jpeg', 0.9))).url; } catch (e) { toast(t('error')); return; }
+  const link = ME.bot ? `https://t.me/${ME.bot}?start=s_${ME.school.id}_t${ME.user.id}` : '';
   const can = (v) => tg && tg.isVersionAtLeast && tg.isVersionAtLeast(v);
   if (where === 'tg') {
-    if (can('7.8') && tg.shareToStory) { try { tg.shareToStory(url, { text: t('storyText', { school: ME.school.name, link }).slice(0, 200) }); return; } catch (e) { /* fall through */ } }
+    if (can('7.8') && tg.shareToStory) { try { const room = 200 - t('storyText', { school: '', link }).length; const nm = ME.school.name.length > room ? ME.school.name.slice(0, Math.max(0, room - 1)) + '…' : ME.school.name; tg.shareToStory(url, { text: t('storyText', { school: nm, link }) }); return; } catch (e) { /* fall through */ } }
     toast(t('storyNoTg'));
   }
   // Instagram can't be posted to from here: save the picture, then open Instagram
@@ -433,7 +433,7 @@ async function saveCard() {
 function invite() {
   if (tg && tg.switchInlineQuery) { try { tg.switchInlineQuery('', ['users', 'groups', 'channels']); return; } catch (e) { /* inline mode off: fall back to a share link */ } }
   const s = ME.school; const w = ME.week || {};
-  const link = ME.bot ? `https://t.me/${ME.bot}?start=s_${s.id}` : location.origin;
+  const link = ME.bot ? `https://t.me/${ME.bot}?start=s_${s.id}_i${ME.user.id}` : location.origin;
   const place = w.district && w.district.rank ? t('inlinePlace', { rank: w.district.rank, area: s.district }) : t('inlineNoRank');
   const url = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(t('shareText', { school: s.name, place }));
   if (tg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url, '_blank');

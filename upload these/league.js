@@ -14,6 +14,9 @@ const FIELDS = ['it', 'econ', 'med', 'ped', 'law', 'eng', 'lang', 'soc', 'nat', 
 const UNI_GROUPS = FIELDS.concat(['other', 'teach']); // older field-only choices, still shown for players who picked them
 const WEEK_TTL = 60 * 86400;    // keep weekly data for 60 days
 const TZ_OFFSET_MIN = 5 * 60;   // Tashkent is UTC+5 all year
+const SOURCES = ['invite', 'story', 'link', 'self'];  // how a player found the game ('before' = joined before this was tracked)
+const HEARD = ['friend', 'insta', 'tgchan', 'tiktok', 'teacher', 'other']; // answers to "where did you hear about us?"
+const SHARES = ['inv', 'tg', 'ig', 'card'];           // invite cards, Telegram stories, Instagram stories, saved pictures
 
 // ---------- dates (Tashkent time) ----------
 function tashkent(ts) { return new Date((ts == null ? Date.now() : ts) + TZ_OFFSET_MIN * 60000); }
@@ -54,15 +57,53 @@ function makeLeague({ store, dir, now }) {
   // ---------- players ----------
   async function getUser(uid) { return store.get('u:' + uid); }
   async function saveUser(u) { await store.set('u:' + u.id, u); }
-  async function ensureUser(from) {
+  // How a player found the game, from the /start link: a friend's invite, a friend's story,
+  // a shared team link with no name on it, or nothing at all (they found the bot themselves).
+  function parseRef(payload, selfId) {
+    const m = /^(?:s_([a-z]\d+b?)|app)(?:_([it])(\d{1,15}))?$/i.exec(String(payload || ''));
+    if (!m) return { src: 'self' };
+    const by = m[3] && m[3] !== String(selfId) ? m[3] : null;
+    const src = by ? (m[2].toLowerCase() === 't' ? 'story' : 'invite') : 'link';
+    return { src, school: m[1] || null, by };
+  }
+  async function ensureUser(from, ref) {
     let u = await getUser(from.id);
     if (!u) {
       u = { id: String(from.id), name: cleanName(from.first_name), lang: /^ru|^be|^uk|^kk/i.test(from.language_code || '') ? 'ru' : 'uz', school: null, changes: 0, created: now(), remind: true, streak: 0, lastDay: null };
-      if (await store.add('seen:' + u.id, 1)) await store.incr('cnt:users');
+      const r = ref && typeof ref === 'object' ? ref : parseRef(ref, u.id);
+      u.src = SOURCES.includes(r.src) ? r.src : 'self';
+      if (r.by && r.by !== u.id) u.by = r.by;
+      if (r.school) u.ref = r.school;
+      const isNew = await store.add('seen:' + u.id, 1);
       await saveUser(u);
+      if (isNew) await countNewUser(u);
       await store.zadd('remind', 1, u.id);
+      Object.defineProperty(u, 'fresh', { value: !!isNew }); // not saved: tells the bot this is the first visit
     } else if (from.first_name && cleanName(from.first_name) !== u.name) { u.name = cleanName(from.first_name); await saveUser(u); }
     return u;
+  }
+  async function countNewUser(u) {
+    const day = dayOf(u.created || now()); const per = weekOf(u.created || now());
+    await store.incr('cnt:users');
+    await store.incr('cnt:src:' + u.src);
+    await store.incr('cnt:new:' + day); await store.expire('cnt:new:' + day, WEEK_TTL);
+    await store.incr('cnt:new:' + day + ':' + u.src); await store.expire('cnt:new:' + day + ':' + u.src, WEEK_TTL);
+    await store.incr('cnt:lang:' + u.lang);
+    if (u.by) { await store.zincr('inv:all', 1, u.by); await store.zincr('inv:' + per, 1, u.by); await store.expire('inv:' + per, WEEK_TTL); }
+  }
+  // one tap after a plain /start: where did you hear about us?
+  async function setHeard(uid, what) {
+    const u = await getUser(uid); if (!u || u.heard || !HEARD.includes(what)) return false;
+    u.heard = what; await saveUser(u); await store.incr('cnt:heard:' + what); return true;
+  }
+  // how many players each school or university has (kept up to date on join and change)
+  async function moveMember(oldId, newId) {
+    if (oldId) { const o = await school(oldId); if (o) await store.zincr('pop:' + (o.kind === 'u' ? 'u' : 's'), -1, oldId); }
+    if (newId) { const n = await school(newId); if (n) await store.zincr('pop:' + (n.kind === 'u' ? 'u' : 's'), 1, newId); }
+  }
+  async function countShare(kind) {
+    if (!SHARES.includes(kind)) return;
+    const k = 'cnt:shares:' + dayOf(now()) + ':' + kind; await store.incr(k); await store.expire(k, WEEK_TTL);
   }
 
   async function join(uid, schoolId) {
@@ -72,9 +113,11 @@ function makeLeague({ store, dir, now }) {
     if (u.school && u.changes >= 1) throw httpErr(409, 'change used');
     if (u.school) u.changes = (u.changes || 0) + 1;
     if (u.school !== schoolId) { u.group = null; u.course = null; }
+    const old = u.school;
     u.school = schoolId; u.ref = null;
     await saveUser(u);
     await store.incr('cnt:joined:' + schoolId);
+    await moveMember(old, schoolId);
     return u;
   }
 
@@ -106,7 +149,15 @@ function makeLeague({ store, dir, now }) {
       const level = levelOf(sch.kind, u.group); const limit = timeLimitSec(sch.kind, u.group);
       const qs = makeRound(day, uid + ':' + r, level, seen);
       const np = { day, r, level, limit, school: u.school, group: u.group || null, qs, i: 0, shownAt: t, startedAt: t, deadline: t + limit * 1000, score: 0, correct: 0, log: [], done: false };
-      if (r === 1) { if (!(await store.add(key, np, 2 * 86400))) return playState(uid); await store.incr('cnt:plays:' + day); }
+      if (r === 1) {
+        if (!(await store.add(key, np, 2 * 86400))) return playState(uid);
+        await store.incr('cnt:plays:' + day);
+        if (!u.played) { // first round ever: count who came through a friend and actually played
+          u.played = day; await saveUser(u);
+          await store.incr('cnt:played:' + (u.src || 'before'));
+          if (u.by) await store.zincr('invplay', 1, u.by);
+        }
+      }
       else { if (!(await store.add('lock:' + day + ':' + uid + ':' + r, 1, 3600))) return playState(uid); await store.set(key, np, 2 * 86400); }
       await store.incr('cnt:rounds:' + day);
       await store.set(seenKey, seen.concat(qs.filter((q) => q.id).map((q) => q.id)).slice(-600), 2 * 86400);
@@ -350,7 +401,7 @@ function makeLeague({ store, dir, now }) {
       await store.set('custom', custom);
       req.schoolId = s.id;
       const u = await getUser(req.uid);
-      if (u && !u.school) { u.school = s.id; await saveUser(u); }
+      if (u && !u.school) { u.school = s.id; await saveUser(u); await moveMember(null, s.id); }
     }
     await store.set('req:' + reqId, req);
     return req;
@@ -358,20 +409,85 @@ function makeLeague({ store, dir, now }) {
   async function myRequest(uid) { const id = await store.get('reqby:' + uid); return id ? store.get('req:' + id) : null; }
 
   // ---------- owner stats ----------
+  // Players from before this was tracked are counted once from their saved records (runs one time).
+  async function backfillStats(force) {
+    if (!force && !(await store.add('mig:stats1', now()))) return false;
+    const ids = (await store.keys('u:')).filter((k) => /^u:\d+$/.test(k));
+    const users = (await store.getMany(ids)).filter(Boolean);
+    const c = { src: {}, lang: {}, day: {}, daySrc: {}, pop: { s: {}, u: {} }, inv: {}, played: {}, invplay: {} };
+    const add = (o, k, n) => { o[k] = (o[k] || 0) + (n || 1); };
+    const recent = new Set(); for (let i = 0; i < 8; i++) recent.add(dayOf(now() - i * 86400000));
+    await loadCustom();
+    for (const u of users) {
+      const src = u.src || 'before'; add(c.src, src); add(c.lang, u.lang || 'uz');
+      const d = dayOf(u.created || now()); if (recent.has(d)) { add(c.day, d); add(c.daySrc, d + ':' + src); }
+      if (u.school) { const sc = dir.byId.get(u.school); if (sc) add(c.pop[sc.kind === 'u' ? 'u' : 's'], u.school); }
+      if (u.by) add(c.inv, u.by);
+      if (u.played || u.lastDay) { add(c.played, src); if (u.by) add(c.invplay, u.by); }
+    }
+    for (const k of SOURCES.concat('before')) { await store.set('cnt:src:' + k, c.src[k] || 0); await store.set('cnt:played:' + k, c.played[k] || 0); }
+    for (const k of ['uz', 'ru']) await store.set('cnt:lang:' + k, c.lang[k] || 0);
+    for (const [d, n] of Object.entries(c.day)) await store.set('cnt:new:' + d, n, WEEK_TTL);
+    for (const [k, n] of Object.entries(c.daySrc)) await store.set('cnt:new:' + k, n, WEEK_TTL);
+    for (const kind of ['s', 'u']) for (const [id, n] of Object.entries(c.pop[kind])) await store.zadd('pop:' + kind, n, id);
+    for (const [id, n] of Object.entries(c.inv)) await store.zadd('inv:all', n, id);
+    for (const [id, n] of Object.entries(c.invplay)) await store.zadd('invplay', n, id);
+    if (users.length > Number(await store.get('cnt:users') || 0)) await store.set('cnt:users', users.length);
+    return users.length;
+  }
+
   async function stats() {
-    const day = dayOf(now()); const per = weekOf(now());
-    const [users, plays, reqs] = await store.getMany(['cnt:users', 'cnt:plays:' + day, 'cnt:req']);
+    await backfillStats().catch((e) => console.warn('[stats] backfill', e.message));
+    await loadCustom();
+    const t = now(); const day = dayOf(t); const per = weekOf(t);
+    const days = []; for (let i = 6; i >= 0; i--) days.push(dayOf(t - i * 86400000));
+    const keys = ['cnt:users', 'cnt:req', 'cnt:rounds:' + day, 'cnt:lang:uz', 'cnt:lang:ru']
+      .concat(days.map((d) => 'cnt:new:' + d), days.map((d) => 'cnt:plays:' + d))
+      .concat(SOURCES.concat('before').map((k) => 'cnt:src:' + k), SOURCES.concat('before').map((k) => 'cnt:played:' + k))
+      .concat(...SOURCES.map((k) => days.map((d) => 'cnt:new:' + d + ':' + k)))
+      .concat(HEARD.map((k) => 'cnt:heard:' + k))
+      .concat(...SHARES.map((k) => days.map((d) => 'cnt:shares:' + d + ':' + k)));
+    const v = (await store.getMany(keys)).map((x) => Number(x) || 0); let i = 0;
+    const take = (n) => v.slice(i, (i += n));
+    const [users, reqs, roundsToday, uz, ru] = take(5);
+    const newByDay = take(7); const playsByDay = take(7);
+    const srcAll = {}; for (const k of SOURCES.concat('before')) srcAll[k] = v[i++];
+    const played = {}; for (const k of SOURCES.concat('before')) played[k] = v[i++];
+    const srcWeek = {}; for (const k of SOURCES) srcWeek[k] = take(7).reduce((a, b) => a + b, 0);
+    const heard = {}; for (const k of HEARD) heard[k] = v[i++];
+    const shares = {}; for (const k of SHARES) { const w = take(7); shares[k] = { today: w[6], week: w.reduce((a, b) => a + b, 0) }; }
+
+    const popRows = async (kind, limit) => (await store.zrange('pop:' + kind, 0, limit - 1)).filter((r) => r[1] > 0);
+    const placeOf = (id) => { const sc = dir.byId.get(id); return sc ? describe(sc) : null; };
+    const named = (rows) => rows.map(([id, n]) => { const d = placeOf(id); return { id, name: d ? d.name : id, district: d ? d.district : '', region: d ? d.region : '', players: Math.round(n) }; });
+    const allS = await popRows('s', 100000); const allU = await popRows('u', 100000);
+    const regions = {}; const districts = {};
+    for (const [id, n] of allS.concat(allU)) { const d = placeOf(id); if (!d) continue; regions[d.region] = (regions[d.region] || 0) + n; const dk = d.district + ', ' + d.region; districts[dk] = (districts[dk] || 0) + n; }
+    const sortObj = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, players]) => ({ name, players: Math.round(players) }));
+    const inviters = await Promise.all((await store.zrange('inv:all', 0, 9)).filter((r) => r[1] > 0).map(async ([id, n]) => {
+      const u = await getUser(id); const sc = u && u.school ? placeOf(u.school) : null;
+      return { id, name: u ? u.name : 'Player', school: sc ? sc.name : '', invited: Math.round(n), played: Math.round((await store.zscore('invplay', id)) || 0) };
+    }));
+    const inWeek = await store.zrange('inv:' + per, 0, 0);
+    const withSchool = allS.reduce((a, r) => a + r[1], 0) + allU.reduce((a, r) => a + r[1], 0);
     return {
-      users: Number(users) || 0, playsToday: Number(plays) || 0, requests: Number(reqs) || 0,
-      pending: (await pendingRequests()).length,
+      users, newToday: newByDay[6], newWeek: newByDay.reduce((a, b) => a + b, 0),
+      days: days.map((d, k) => ({ day: d, new: newByDay[k], plays: playsByDay[k] })),
+      playsToday: playsByDay[6], roundsToday, requests: reqs, pending: (await pendingRequests()).length,
+      lang: { uz, ru }, withSchool: Math.round(withSchool), remindOn: await store.zcard('remind'),
+      src: srcAll, srcWeek, played, heard, shares, inviters, topInviterWeek: inWeek[0] && inWeek[0][1] > 0 ? Math.round(inWeek[0][1]) : 0,
+      schoolsWithPlayers: allS.length, unisWithPlayers: allU.length,
+      topSchools: named(allS.slice(0, 10)), topUnis: named(allU.slice(0, 10)),
+      regions: sortObj(regions, 14), districts: sortObj(districts, 10),
       schoolsThisWeek: await store.zcard('lb:' + per + ':s:all'), unisThisWeek: await store.zcard('lb:' + per + ':u:all'),
-      top: (await top({ period: 'week', kind: 's', scope: 'all', limit: 5 })).rows
+      top: (await top({ period: 'week', kind: 's', scope: 'all', limit: 5 })).rows,
+      topU: (await top({ period: 'week', kind: 'u', scope: 'all', limit: 5 })).rows
     };
   }
 
   return {
     dir, school, describe, loadCustom, getUser, saveUser, ensureUser, join, playState, start, answer, finish, addPoints,
-    rankInfo, top, members, groupBoard, fieldTop, setGroup, facultiesOf, customFac, requestFaculty, myRankInSchool, derby, requestSchool, pendingRequests, decide, myRequest, stats,
+    rankInfo, top, members, groupBoard, fieldTop, setGroup, facultiesOf, customFac, requestFaculty, myRankInSchool, derby, requestSchool, pendingRequests, decide, myRequest, stats, backfillStats, parseRef, setHeard, countShare,
     dayOf: () => dayOf(now()), weekOf: () => weekOf(now()), seasonOf: () => seasonOf(now()),
     custom: async () => (await loadCustom()).map((s) => [s.id, s.name, s.d, s.kind, s.own])
   };
@@ -380,4 +496,4 @@ function makeLeague({ store, dir, now }) {
 function cleanName(n) { return String(n || 'Player').replace(/[<>\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || 'Player'; }
 function httpErr(code, msg) { const e = new Error(msg); e.status = code; return e; }
 
-module.exports = { SCHOOL_GROUPS, UNI_GROUPS, FIELDS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };
+module.exports = { SOURCES, HEARD, SHARES, SCHOOL_GROUPS, UNI_GROUPS, FIELDS, makeLeague, loadDirectory, dayOf, weekOf, seasonOf, daysLeftInWeek, MIN_ANSWER_MS, RATING_K, QUESTIONS_PER_DAY, TIME_LIMIT_SEC, httpErr, cleanName };

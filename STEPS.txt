@@ -1,45 +1,29 @@
-BILIMLAR JANGI — update 2 (real faculties, unlimited rounds, class timers, all-subject questions, stories)
+Bilimlar jangi - Update 3: owner stats
+=======================================
 
-Your bot @Bilimlarjangi_bot runs from GitHub repo "let-s-make-your-school-one-", folder "upload these".
-Render deploys by itself after you commit (auto-deploy is on). SAT math mock and Snow Duel are not touched.
+What's new
+- Every invite card, shared link and story link now carries the name of the player who shared it,
+  so you can see who came through a friend and who found the game themselves.
+- Players who open the bot with no link get one question: "Where did you hear about us?"
+  (friend, Instagram, Telegram channel, TikTok, teacher, other). One tap, asked once.
+- /stats in the bot and the /admin page now show:
+  users, new today and in the last 7 days, how people came (friend's invite, friend's story,
+  shared team link, found it themselves), best inviters, schools and universities with the most
+  players, regions and districts, players and rounds per day, shares (invites, Telegram and
+  Instagram stories, saved pictures), Uzbek/Russian split and the weekly top by rating.
+- Players who joined before this update are counted once from their saved records and shown as
+  "Joined before tracking started" (nobody knows yet how they came).
 
-PART 1: Upload the 10 changed files (3 minutes)
-1. Unzip this file. Open its folder "upload these" (10 files).
-2. On github.com open your repo let-s-make-your-school-one-, then click the folder "upload these".
-3. Inside that folder click "Add file" → "Upload files".
-4. Drag all 10 files in. Files with the same name are replaced; 2 are new (bank.json, faculties.json).
-5. Click "Commit changes".
-6. On render.com → service "bilim jangi" → Logs: wait for "Bot ready: @Bilimlarjangi_bot" (2–3 minutes).
-   If it doesn't start by itself: "Manual Deploy" → "Deploy latest commit".
+Upload (about 2 minutes)
+1. Open github.com/aasilbek0212-max/let-s-make-your-school-one- and go into the "upload these" folder.
+2. Add file > Upload files. Drag in the 6 files from this zip's "upload these" folder:
+   bot.js, league.js, server.js, texts.js, index.html, test.js
+   (if your computer renamed any .js file to .txt, rename it back first).
+3. Press "Commit changes". Render deploys it by itself in 1-3 minutes.
 
-PART 2: Profile photo (1 minute)
-1. Open @BotFather → send /setuserpic → pick @Bilimlarjangi_bot.
-2. Send the picture images/bot-profile-photo-640.png (send it as a photo).
+Check it
+- Send /stats to @Bilimlarjangi_bot from your own Telegram.
+- Or open https://YOUR-RENDER-ADDRESS/admin?key=YOUR_ADMIN_KEY in a browser for the full page.
 
-PART 3: Test
-1. Open the bot → 🏆 → if you're a school pupil you'll be asked your class first; university students pick their real faculty.
-2. Play a round, then press "Yana o'ynash" to play again. Only your best round of the day goes to your team.
-3. After a round try "Telegram story" and "Instagram story".
-
-What changed
-- Universities: students now pick their university's real faculties (in English), not a general list.
-  Found for 182 of 240 universities (86 of 129 private) from the universities' own sites or education portals.
-  The full list with sources is in university-faculties.csv. Where a university isn't covered yet, students tap
-  "+ Fakultetim ro'yxatda yo'q", type the faculty, and you approve it with one tap in Telegram (/pending shows them).
-  Students who earlier picked a general field (like "IT") are asked to pick their real faculty.
-- Unlimited play: press "Yana o'ynash" any time. Each round has new questions. The team gets the day's best round
-  (only the improvement is added), so nobody can win by repeating 50 times.
-- Timer: classes 1–5 get 108 seconds, class 6 and up and universities 60 seconds.
-- Questions by class level: classes 1–4, 5–7, 8–9, 10–11 and university each get their own level.
-  920 new questions in geography, history, literature, sport, science, languages, arts and culture, technology and space,
-  plus fresh maths every round.
-- Stories: after a round, "Telegram story" posts a result picture to Telegram stories (needs a recent Telegram app),
-  "Instagram story" saves the picture and opens Instagram so you can add it.
-- New logo in the app and on share pictures.
-
-Images (in "images")
-- bot-profile-photo-640.png / -1024.png: the bot's profile photo
-- bilimlar-jangi-4k-landscape.png (3840×2160): promo picture
-- bilimlar-jangi-4k-portrait-promo.png and bilimlar-jangi-4k-wallpaper.png (2160×3840): story-size promo and phone wallpaper
-- app screens (1290×2796): the main screens at full iPhone resolution
-- story-example-1080x1920.png: what a shared story looks like
+Nothing to change on Render (no new settings). It only uses its own "sl:" data, so SAT math mock
+and Snow Duel are not touched. owner-stats-preview.png shows the admin page with sample data.

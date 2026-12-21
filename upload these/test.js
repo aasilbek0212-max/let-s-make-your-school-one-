@@ -219,9 +219,15 @@ async function main() {
   const cardUrl = (await r.json()).url; assert(/\/card\/[\w-]+\.png$/.test(cardUrl));
   r = await fetch(base + new URL(cardUrl, base).pathname); assert.strictEqual(r.headers.get('content-type'), 'image/png');
   const jpg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]).toString('base64');
-  r = await fetch(base + '/api/card', { method: 'POST', headers: { 'X-Dev-User': '101' }, body: jpg }); const jurl = (await r.json()).url; assert(/\.jpg$/.test(jurl));
+  r = await fetch(base + '/api/card?k=tg', { method: 'POST', headers: { 'X-Dev-User': '101' }, body: jpg }); const jurl = (await r.json()).url; assert(/\.jpg$/.test(jurl));
   r = await fetch(base + new URL(jurl, base).pathname); assert.strictEqual(r.headers.get('content-type'), 'image/jpeg');
   ok('story and share pictures (PNG and JPEG) saved for Telegram and Instagram');
+  r = await fetch(base + '/admin?key=k'); const adm = await r.text();
+  assert(adm.includes('How people found the game') && adm.includes('Schools with the most players') && adm.includes('Best inviters') && adm.includes('Regions'));
+  const st0 = await app.league.stats();
+  assert.strictEqual(st0.shares.tg.today, 1); assert.strictEqual(st0.shares.card.today, 1);
+  assert(st0.topSchools.length > 0 && st0.topSchools[0].players >= 1); assert.strictEqual(st0.src.self + st0.src.before, st0.users);
+  ok('owner stats page: how people came, top schools, universities, regions, inviters, shares');
   srv.close();
 
   // ---------- Telegram sign-in check ----------
@@ -253,16 +259,52 @@ async function main() {
   sent.length = 0;
   await app2.bot.handle({ inline_query: { id: 'iq1', from: { id: 556 }, query: '' } });
   const ans = sent.find((s) => s.method === 'answerInlineQuery');
-  assert(ans.body.results[0].reply_markup.inline_keyboard[0][0].url.endsWith('?start=s_' + andijon12[0]));
-  ok('inline invite card links classmates straight to the school');
+  assert(ans.body.results[0].reply_markup.inline_keyboard[0][0].url.endsWith('?start=s_' + andijon12[0] + '_i556'));
+  ok('inline invite card links classmates straight to the school, with the inviter in the link');
+
+  // ---------- how players came: invite, story, shared link, found it themselves ----------
+  const jasurMsgs = sent.length; // (Jasur came with no link earlier and was asked where he heard about us)
+  sent.length = 0;
+  await app2.bot.handle({ message: { chat: { id: 600, type: 'private' }, from: { id: 600, first_name: 'Dilnoza' }, text: '/start s_' + andijon12[0] + '_i556' } });
+  await app2.bot.handle({ message: { chat: { id: 601, type: 'private' }, from: { id: 601, first_name: 'Bekzod' }, text: '/start s_' + andijon12[0] + '_t556' } });
+  await app2.bot.handle({ message: { chat: { id: 602, type: 'private' }, from: { id: 602, first_name: 'Sardor' }, text: '/start s_' + andijon12[0] + '_i602' } });
+  await app2.bot.handle({ message: { chat: { id: 600, type: 'private' }, from: { id: 600, first_name: 'Dilnoza' }, text: '/start s_' + andijon13[0] + '_i601' } }); // second visit changes nothing
+  assert(!sent.some((x) => x.body.reply_markup && JSON.stringify(x.body.reply_markup).includes('heard:')), 'players who came by a link are not asked');
+  const u600 = await app2.league.getUser('600'); assert.strictEqual(u600.src, 'invite'); assert.strictEqual(u600.by, '556'); assert.strictEqual(u600.ref, andijon13[0]); // the newest team link is suggested; who invited stays
+  assert.strictEqual((await app2.league.getUser('601')).src, 'story'); assert.strictEqual((await app2.league.getUser('602')).src, 'link');
+  const u555 = await app2.league.getUser('555'); assert.strictEqual(u555.src, 'self');
+  await app2.bot.handle({ callback_query: { id: 'h1', from: { id: 555 }, data: 'heard:insta', message: { chat: { id: 555 }, message_id: 3 } } });
+  await app2.bot.handle({ callback_query: { id: 'h2', from: { id: 555 }, data: 'heard:tiktok', message: { chat: { id: 555 }, message_id: 3 } } }); // only the first answer counts
+  assert.strictEqual((await app2.league.getUser('555')).heard, 'insta');
+  await app2.league.join('600', andijon12[0]); await app2.league.setGroup('600', 'g8'); await app2.league.start('600');
+  await app2.league.join('601', andijon13[0]); await app2.league.join('601', andijon12[0]); // one change: moves from 13 to 12
+  assert.strictEqual(app2.league.parseRef('app_i42', '7').src, 'invite'); assert.strictEqual(app2.league.parseRef('hello', '7').src, 'self'); assert.strictEqual(app2.league.parseRef('s_s12', '7').src, 'link');
+  ok('tracks how each player came: friend\'s invite, friend\'s story, shared link, or found it (and asks where they heard)');
+  void jasurMsgs;
 
   sent.length = 0;
   await app2.bot.handle({ message: { chat: { id: 555, type: 'private' }, from: { id: 555, first_name: 'Jasur' }, text: '/stats' } });
   assert.strictEqual(sent.length, 1); assert(!/Users:/.test(sent[0].body.text)); // not the owner: gets help instead
   sent.length = 0;
   await app2.bot.handle({ message: { chat: { id: 999, type: 'private' }, from: { id: 999, first_name: 'Owner' }, text: '/stats' } });
-  assert(/Users: 3/.test(sent[0].body.text));
-  ok('/stats only for the owner');
+  const stx = sent[0].body.text;
+  assert(/Users: <b>6<\/b>/.test(stx), stx);
+  assert(/Friend's invite: 1 /.test(stx) && /Friend's story: 1 /.test(stx) && /Shared team link: 2 /.test(stx) && /Found it themselves: 2 /.test(stx), stx);
+  assert(/Instagram 1/.test(stx) && /invites 1/.test(stx), stx);
+  const st2 = await app2.league.stats();
+  assert.strictEqual(st2.inviters[0].id, '556'); assert.strictEqual(st2.inviters[0].invited, 2); assert.strictEqual(st2.inviters[0].played, 1);
+  assert.strictEqual(st2.topSchools[0].id, andijon12[0]); assert.strictEqual(st2.topSchools[0].players, 3);
+  assert(!st2.topSchools.some((x) => x.id === andijon13[0]), 'a player who moved schools is counted only at the new one');
+  assert.strictEqual(st2.regions[0].players, 3); assert.strictEqual(st2.withSchool, 3); assert.strictEqual(st2.played.invite, 1);
+  assert.strictEqual(st2.newToday, 6); assert.strictEqual(st2.lang.ru, 1);
+  assert(sent[0].body.text.length < 4096);
+  // players from before this update are counted once from their records
+  const before = { id: '700', name: 'Old', lang: 'uz', school: andijon12[0], created: now() - 3 * 86400000, lastDay: '2026-12-19' };
+  await store2.set('u:700', before);
+  await app2.league.backfillStats(true);
+  const st3 = await app2.league.stats();
+  assert.strictEqual(st3.src.before, 1); assert.strictEqual(st3.topSchools[0].players, 4); assert.strictEqual(st3.src.invite, 1); assert.strictEqual(st3.users, 7);
+  ok('/stats only for the owner: users, how they came, inviters, top schools and regions; earlier players counted once');
 
   const req = await app2.league.requestSchool('555', { name: 'Yangi maktab', kind: 's', d: 0 });
   sent.length = 0; await app2.bot.notifyOwners(req);

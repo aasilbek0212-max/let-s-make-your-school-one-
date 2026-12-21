@@ -73,7 +73,7 @@ function createApp(env, opts) {
     if (devAuth && req.headers['x-dev-user']) { from = { id: String(req.headers['x-dev-user']).replace(/\D/g, '').slice(0, 15) || '1', first_name: req.headers['x-dev-name'] || 'Tester', language_code: req.headers['x-dev-lang'] || 'uz' }; }
     else { const d = checkInitData(req.headers['x-init-data'], token, 7 * 86400); if (d) { from = d.user; startParam = d.startParam; } }
     if (!from) throw httpErr(401, 'open the game from Telegram');
-    const u = await league.ensureUser(from);
+    const u = await league.ensureUser(from, league.parseRef(startParam, from.id));
     return { u, startParam };
   }
 
@@ -119,6 +119,8 @@ function createApp(env, opts) {
         if (!m) throw httpErr(400, 'png or jpeg only');
         const buf = Buffer.from(m[2], 'base64'); const isPng = buf.slice(0, 8).toString('hex') === '89504e470d0a1a0a', isJpg = buf.slice(0, 3).toString('hex') === 'ffd8ff';
         if (!isPng && !isJpg) throw httpErr(400, 'png or jpeg only');
+        const kind = new URL(req.url, 'http://x').searchParams.get('k');
+        await league.countShare(kind === 'tg' || kind === 'ig' ? kind : 'card').catch(() => {});
         return send(res, 200, { url: publicUrl + '/card/' + putCard(buf, isPng ? 'png' : 'jpg') + (isPng ? '.png' : '.jpg') });
       }
     }
@@ -134,12 +136,14 @@ function createApp(env, opts) {
       return send(res, 200, { ok: !!r });
     }
     const [st, pend] = [await league.stats(), await league.pendingRequests()];
-    const rows = await Promise.all(pend.map(async (r) => { if (r.type === 'fac') { const un = await league.school(r.uni); return `<tr><td>${escHtml(r.name)}</td><td>Faculty (${escHtml(r.field)})</td><td>${escHtml(un ? un.name : r.uni)}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; } const d = dir.districts[r.d] || [0, '']; return `<tr><td>${escHtml(r.name)}</td><td>${r.kind === 'u' ? 'Universitet' : 'Maktab'}</td><td>${escHtml(dir.regions[d[0]])}, ${escHtml(d[1])}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; })).then((x) => x.join('')) || '<tr><td colspan="4">No pending requests</td></tr>';
+    const rows = await Promise.all(pend.map(async (r) => { if (r.type === 'fac') { const un = await league.school(r.uni); return `<tr><td>${escHtml(r.name)}</td><td>Faculty (${escHtml(r.field)})</td><td>${escHtml(un ? un.name : r.uni)}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; } const d = dir.districts[r.d] || [0, '']; return `<tr><td>${escHtml(r.name)}</td><td>${r.kind === 'u' ? 'University' : 'School'}</td><td>${escHtml(dir.regions[d[0]])}, ${escHtml(d[1])}</td><td><button onclick="act('${r.id}',1)">✅</button> <button onclick="act('${r.id}',0)">❌</button></td></tr>`; })).then((x) => x.join('')) || '<tr><td colspan="4">No pending requests</td></tr>';
     const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin</title>
-<style>body{font:15px system-ui;margin:20px;max-width:900px}td,th{border-bottom:1px solid #ddd;padding:8px;text-align:left}table{border-collapse:collapse;width:100%}button{font-size:18px}</style>
-<h2>${escHtml(texts.NAME.uz)} — admin</h2>
-<p>Users: <b>${st.users}</b> · Played today: <b>${st.playsToday}</b> · Schools this week: <b>${st.schoolsThisWeek}</b> · Universities this week: <b>${st.unisThisWeek}</b></p>
-<h3>Requests to add a school or university</h3><table><tr><th>Name</th><th>Type</th><th>Place</th><th></th></tr>${rows}</table>
+<style>body{font:15px system-ui;margin:16px;max-width:980px;color:#111}h2{margin:.2em 0}h3{margin:1.4em 0 .4em}td,th{border-bottom:1px solid #e5e5e5;padding:7px 8px;text-align:left}th{color:#666;font-weight:600}table{border-collapse:collapse;width:100%}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}button{font-size:18px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.kpi{background:#f4f5fb;border-radius:12px;padding:12px}.kpi b{display:block;font-size:26px}.kpi span{color:#555;font-size:13px}
+.bar{background:#e8eaf6;border-radius:6px;height:10px;min-width:2px}.bar i{display:block;height:10px;border-radius:6px;background:#3949ab}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:700px){.two{grid-template-columns:1fr}}.muted{color:#666;font-size:13px}</style>
+<h2>${escHtml(texts.NAME.uz)} — owner stats</h2><p class="muted">Tashkent time, ${escHtml(league.dayOf())}. Reload the page for fresh numbers.</p>
+${adminStats(st)}
+<h3>Requests to add a school, university or faculty</h3><table><tr><th>Name</th><th>Type</th><th>Place</th><th></th></tr>${rows}</table>
 <script>async function act(id,ok){await fetch(location.pathname+location.search,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,ok:!!ok})});location.reload()}</script>`;
     return send(res, 200, page, { 'Content-Type': 'text/html; charset=utf-8' });
   }
@@ -181,6 +185,45 @@ function createApp(env, opts) {
   return { handle, store, league, bot, texts, publicUrl };
 }
 
+// ---------- owner stats page ----------
+const SRC_LABEL = { invite: "A friend's invite", story: "A friend's story", link: 'A shared team link', self: 'Found it themselves', before: 'Joined before tracking started' };
+const HEARD_LABEL = { friend: 'A friend told them', insta: 'Instagram', tgchan: 'Telegram channel or group', tiktok: 'TikTok', teacher: 'Teacher or school', other: 'Other' };
+const SHARE_LABEL = { inv: 'Invite cards sent', tg: 'Telegram stories', ig: 'Instagram stories', card: 'Result pictures saved' };
+function pct(n, total) { return total ? Math.round((n / total) * 100) + '%' : '0%'; }
+function bar(n, max) { return `<div class="bar"><i style="width:${max ? Math.max(2, Math.round((n / max) * 100)) : 0}%"></i></div>`; }
+function adminStats(st) {
+  const e = escHtml; const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+  const tracked = Object.values(st.src).reduce((a, b) => a + b, 0);
+  const viaFriends = st.src.invite + st.src.story + st.src.link;
+  const kpi = (n, label) => `<div class="kpi"><b>${n}</b><span>${label}</span></div>`;
+  const maxSrc = Math.max(1, ...Object.values(st.src));
+  const srcRows = Object.keys(SRC_LABEL).map((k) => `<tr><td>${SRC_LABEL[k]}</td><td class="n">${fmt(st.src[k])}</td><td class="n">${pct(st.src[k], tracked)}</td><td class="n">${k === 'before' ? '' : fmt(st.srcWeek[k])}</td><td class="n">${fmt(st.played[k])}</td><td style="width:22%">${bar(st.src[k], maxSrc)}</td></tr>`).join('');
+  const heardTotal = Object.values(st.heard).reduce((a, b) => a + b, 0);
+  const heardRows = heardTotal ? Object.keys(HEARD_LABEL).map((k) => `<tr><td>${HEARD_LABEL[k]}</td><td class="n">${fmt(st.heard[k])}</td><td class="n">${pct(st.heard[k], heardTotal)}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">No answers yet</td></tr>';
+  const maxDay = Math.max(1, ...st.days.map((d) => Math.max(d.new, d.plays)));
+  const dayRows = st.days.map((d) => `<tr><td>${e(d.day.slice(5))}</td><td class="n">${fmt(d.new)}</td><td style="width:30%">${bar(d.new, maxDay)}</td><td class="n">${fmt(d.plays)}</td><td style="width:30%">${bar(d.plays, maxDay)}</td></tr>`).join('');
+  const place = (r) => `<td>${e(r.name)}<div class="muted">${e(r.district)}${r.region ? ', ' + e(r.region) : ''}</div></td>`;
+  const popTable = (list) => list.length ? list.map((r, i) => `<tr><td>${i + 1}</td>${place(r)}<td class="n">${fmt(r.players)}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">Nobody yet</td></tr>';
+  const nameRows = (list) => list.length ? list.map((r, i) => `<tr><td>${i + 1}</td><td>${e(r.name)}</td><td class="n">${fmt(r.players)}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">Nobody yet</td></tr>';
+  const invRows = st.inviters.length ? st.inviters.map((r, i) => `<tr><td>${i + 1}</td><td>${e(r.name)}<div class="muted">${e(r.school)}</div></td><td class="n">${fmt(r.invited)}</td><td class="n">${fmt(r.played)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">No invites yet</td></tr>';
+  const shareRows = Object.keys(SHARE_LABEL).map((k) => `<tr><td>${SHARE_LABEL[k]}</td><td class="n">${fmt(st.shares[k].today)}</td><td class="n">${fmt(st.shares[k].week)}</td></tr>`).join('');
+  const rateRows = (list) => list.length ? list.map((r) => `<tr><td>${r.rank}</td>${place(r)}<td class="n">${r.rating}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">No games this week yet</td></tr>';
+  return `<div class="kpis">${kpi(fmt(st.users), 'Users')}${kpi(fmt(st.newToday), 'New today')}${kpi(fmt(st.newWeek), 'New in the last 7 days')}${kpi(fmt(st.playsToday), 'Played today')}${kpi(fmt(st.roundsToday), 'Rounds today')}${kpi(pct(viaFriends, tracked - st.src.before), 'Came through friends (tracked users)')}${kpi(fmt(st.withSchool), 'Picked a school or university')}${kpi(fmt(st.schoolsWithPlayers) + ' / ' + fmt(st.unisWithPlayers), 'Schools / universities with players')}${kpi(fmt(st.remindOn), 'Daily reminder on')}${kpi(fmt(st.lang.uz) + ' / ' + fmt(st.lang.ru), 'Uzbek / Russian')}</div>
+<h3>How people found the game</h3><table><tr><th>Came from</th><th class="n">All time</th><th class="n">Share</th><th class="n">Last 7 days</th><th class="n">Played at least once</th><th></th></tr>${srcRows}</table>
+<p class="muted">A friend's invite or story link carries the friend's name. A shared team link is an older link, or a team link someone forwarded. "Found it themselves" opened the bot with no link, for example by searching.</p>
+<div class="two"><div><h3>"Where did you hear about us?"</h3><p class="muted">Asked once to players who found it themselves.</p><table><tr><th>Answer</th><th class="n">Players</th><th class="n">Share</th></tr>${heardRows}</table></div>
+<div><h3>Shares</h3><table><tr><th></th><th class="n">Today</th><th class="n">Last 7 days</th></tr>${shareRows}</table></div></div>
+<h3>Last 7 days</h3><table><tr><th>Day</th><th class="n">New users</th><th></th><th class="n">Played</th><th></th></tr>${dayRows}</table>
+<h3>Best inviters</h3><table><tr><th>#</th><th>Player</th><th class="n">Brought in</th><th class="n">Of them played</th></tr>${invRows}</table>
+<div class="two"><div><h3>Schools with the most players</h3><table><tr><th>#</th><th>School</th><th class="n">Players</th></tr>${popTable(st.topSchools)}</table></div>
+<div><h3>Universities with the most players</h3><table><tr><th>#</th><th>University</th><th class="n">Players</th></tr>${popTable(st.topUnis)}</table></div></div>
+<div class="two"><div><h3>Regions</h3><table><tr><th>#</th><th>Region</th><th class="n">Players</th></tr>${nameRows(st.regions)}</table></div>
+<div><h3>Top districts</h3><table><tr><th>#</th><th>District</th><th class="n">Players</th></tr>${nameRows(st.districts)}</table></div></div>
+<div class="two"><div><h3>Top schools this week (rating)</h3><table><tr><th>#</th><th>School</th><th class="n">Rating</th></tr>${rateRows(st.top)}</table></div>
+<div><h3>Top universities this week (rating)</h3><table><tr><th>#</th><th>University</th><th class="n">Rating</th></tr>${rateRows(st.topU)}</table></div></div>
+<p class="muted">School and university requests: ${fmt(st.requests)} in total, ${fmt(st.pending)} waiting.</p>`;
+}
+
 function isYesterday(a, b) { const d = new Date(b + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10) === a; }
 function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
@@ -190,6 +233,7 @@ if (require.main === module) {
   http.createServer(app.handle).listen(port, () => {
     console.log(`School League on port ${port} (data: ${app.store.kind}${app.publicUrl ? ', address ' + app.publicUrl : ''})`);
     if (!process.env.TELEGRAM_BOT_TOKEN) console.log('TELEGRAM_BOT_TOKEN is not set: the bot is off.');
+    app.league.backfillStats().then((n) => { if (n !== false) console.log('[stats] counted earlier players:', n); }).catch((e) => console.warn('[stats] backfill', e.message));
     if (app.bot) app.bot.setup().then((me) => console.log('Bot ready: @' + me.username)).catch((e) => console.error('Bot setup failed:', e.message));
   });
   const stop = () => { try { app.store.flush(); } catch (e) { /* ignore */ } process.exit(0); };
