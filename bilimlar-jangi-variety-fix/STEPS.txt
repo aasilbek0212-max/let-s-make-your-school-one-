@@ -1,0 +1,20 @@
+Bilimlar jangi - more varied questions (and the scroll fix)
+===========================================================
+What changed
+- No more "14 x ? + 30 = 142" again and again: a round now has at most one number puzzle
+  (two for classes 1-4), and the same kind of puzzle doesn't come back for the next few rounds.
+- 728 new questions for school classes in 6 more subjects: Uzbek language, Russian language, English,
+  logic, maths word problems (geometry, fractions, time, money, speed, units...) and general knowledge.
+  They join the history, geography, literature, science, sport, art and technology questions.
+- A player still never gets a question they've already had until their whole set is used up.
+- Includes the scroll fix for the result screen (it went into the repo's main folder last time, so it
+  isn't live yet).
+
+Upload (1 minute)
+1. Unzip this file. You get a folder named "upload these" with 5 files inside:
+   challenges.js, league.js, test.js, index.html, bank-school.json
+2. Open github.com/aasilbek0212-max/let-s-make-your-school-one- (the repo's main page).
+3. Add file > Upload files, and drag the whole "upload these" FOLDER (not the files) onto the page.
+4. Check that the list under the drop area shows "upload these/challenges.js" and so on,
+   with "upload these/" in front of every file, then press "Commit changes".
+Render puts it live by itself in 1-3 minutes. Close and reopen the game in Telegram.
